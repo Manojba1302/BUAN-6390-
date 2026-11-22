@@ -61,9 +61,24 @@ class VaultAttachTests(unittest.TestCase):
     def _doc(self, file_id):
         return self.client.get(f"/api/v1/documents/{file_id}").json()
 
-    def test_unattached_loan_document_is_not_flagged_for_missing_fields(self):
+    def test_unattached_loan_document_shows_its_missing_fields_too(self):
         doc = self._doc(self._read_file())
-        self.assertEqual((doc["missing_field_count"], doc["missing_fields"], doc["can_retry"]), (0, [], False))
+        self.assertTrue(doc["missing_fields"])
+        self.assertEqual((doc["missing_field_count"], doc["can_retry"]), (len(doc["missing_fields"]), True))
+
+    def test_a_file_still_being_read_lists_nothing_missing(self):
+        file_id = self._read_file()
+        self.db.query(File).filter(File.file_id == uuid.UUID(file_id)).update({"status": "processing"})
+        self.db.commit()
+        doc = self._doc(file_id)
+        self.assertEqual((doc["missing_field_count"], doc["missing_fields"]), (0, []))
+
+    def test_vault_document_given_a_loan_type_queues_field_extraction(self):
+        file_id = self._read_file(tag="other", detected="w2", outcome="mismatched")
+        with patch.object(documents.queue, "publish_extraction_job") as publish:
+            sent = self.client.patch(f"/api/v1/documents/{file_id}/type", json={"document_tag": "w2"})
+        self.assertEqual(sent.status_code, 200)
+        self.assertEqual((sent.json()["status"], publish.call_args.kwargs["mode"]), ("queued", "extract"))
 
     def test_attaching_a_read_loan_document_queues_field_extraction(self):
         file_id = self._read_file()
@@ -94,10 +109,10 @@ class VaultAttachTests(unittest.TestCase):
         self.assertEqual(sent.json()["status"], "completed")
         publish.assert_not_called()
 
-    def test_vault_preview_does_not_recover_fields(self):
-        with patch("app.services.saved_document_evidence.pages") as read:
+    def test_vault_preview_recovers_saved_evidence_like_an_application_does(self):
+        with patch("app.services.saved_document_evidence.pages", return_value=[]) as read:
             self._doc(self._read_file())
-        read.assert_not_called()
+        read.assert_called_once()
 
     def test_file_missing_part_of_its_search_index_is_usable_and_offered_a_retry(self):
         file_id = self._read_file()
@@ -112,7 +127,7 @@ class VaultAttachTests(unittest.TestCase):
         self.assertEqual(publish.call_args.kwargs.get("mode", "read"), "read")   # a full read again
 
     def test_fully_indexed_file_is_searchable_and_not_offered_a_retry(self):
-        doc = self._doc(self._read_file())
+        doc = self._doc(self._read_file(fields=("employee_name", "employer_name", "box1_wages")))
         self.assertEqual((doc["searchable"], doc["can_retry"]), (True, False))
 
     def test_empty_read_is_not_searchable_and_can_retry(self):

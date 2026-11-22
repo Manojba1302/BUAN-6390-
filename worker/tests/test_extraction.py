@@ -238,3 +238,17 @@ class HeicPhotoTests(unittest.TestCase):
         pillow_heif.from_pillow(Image.new("RGB", (640, 400), "white")).save(out, quality=80)
         page = pipeline.pages.read_document(out.getvalue(), "image/heic", "photo.heic")["pages"][0]
         self.assertTrue(page["image"].startswith(b"\x89PNG"), "HEIC should be converted to PNG for the model")
+
+
+class WordFieldsAreNotStrippedToDigits(unittest.TestCase):
+    def test_pay_frequency_keeps_its_words(self):
+        from worker import pipeline
+        self.assertIsNone(pipeline._normalise("pay_frequency", "Semi-monthly"))
+        self.assertIsNone(pipeline._normalise("pay_rate_basis", "hourly"))
+        entry = pipeline._field_entry("pay_frequency", "Semi-monthly", {"value": "Semi-monthly", "quote": "Pay frequency: Semi-monthly"}, {}, 1)
+        self.assertIsNone(entry["normalized"])
+
+    def test_amounts_still_normalise_and_text_without_digits_does_not(self):
+        from worker import pipeline
+        self.assertEqual(pipeline._normalise("gross_pay", "$2,522.00"), "2522.00")
+        self.assertIsNone(pipeline._normalise("ytd_gross", "-"))

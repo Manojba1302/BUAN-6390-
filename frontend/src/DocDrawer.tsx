@@ -20,6 +20,7 @@ export function DocDrawer({ fileId, onClose, onSaved }: {
   const [edits, setEdits] = useState<Record<string, string>>({});
   const [revealed, setRevealed] = useState<Record<string, boolean>>({});
   const [names, setNames] = useState({first_name:"",last_name:""});
+  const [missingValues, setMissingValues] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
   const [refreshError, setRefreshError] = useState(false);
   const [retrying, setRetrying] = useState(false);
@@ -27,7 +28,7 @@ export function DocDrawer({ fileId, onClose, onSaved }: {
 
   useEffect(() => {
     if (!fileId) { setDoc(null); return; }
-    setDoc(null);setNames({first_name:"",last_name:""});setRefreshError(false);
+    setDoc(null);setNames({first_name:"",last_name:""});setMissingValues({});setRefreshError(false);
     setEdits({});
     setRevealed({});
     let cancelled = false;
@@ -53,7 +54,7 @@ export function DocDrawer({ fileId, onClose, onSaved }: {
 
   async function retryProcessing() {
     if (!doc || retrying) return;
-    const unsaved = Object.entries(edits).some(([id,value]) => value !== (doc.extractions.find(e => e.extraction_id === id)?.value ?? "")) || (["first_name","last_name"] as const).some(key => names[key] !== (doc.extractions.find(e => e.field_name === key)?.value ?? ""));
+    const unsaved = Object.entries(edits).some(([id,value]) => value !== (doc.extractions.find(e => e.extraction_id === id)?.value ?? "")) || (["first_name","last_name"] as const).some(key => names[key] !== (doc.extractions.find(e => e.field_name === key)?.value ?? "")) || Object.values(missingValues).some(v => v.trim());
     if (unsaved) {toast("Save your corrections before retrying.");return;}
     setRetrying(true);
     try {await api.retryDocument(doc.file_id);setDoc({...doc,status:"queued"});setRefreshError(false);onSaved();}
@@ -76,7 +77,8 @@ export function DocDrawer({ fileId, onClose, onSaved }: {
       })
       .map(([extraction_id, value]) => ({ extraction_id, value }));
 
-    const additions = Object.entries(names).filter(([field,value]) => value.trim() && !doc.extractions.some(e => e.field_name === field)).map(([field_name,value]) => ({field_name,value:value.trim()}));
+    const typed = {...names, ...Object.fromEntries(Object.entries(missingValues).filter(([field]) => doc.missing_fields.includes(field)))};
+    const additions = Object.entries(typed).filter(([field,value]) => value.trim() && !doc.extractions.some(e => e.field_name === field && e.value)).map(([field_name,value]) => ({field_name,value:value.trim()}));
     if (!corrections.length && !additions.length) { toast(doc.application_id ? "No changes to save. Your document is already saved." : "No changes to save. Your document is saved in My Vault.", "ok"); onClose(); return; }
     setSaving(true);
     try {
@@ -190,8 +192,16 @@ export function DocDrawer({ fileId, onClose, onSaved }: {
                       {doc.missing_fields.length > 1 ? "s" : ""}</b>
                     <ul>{doc.missing_fields.map((f) => <li key={f}>{fieldLabelFromName(f)}</li>)}</ul>
                     <p style={{ fontSize: 13, marginTop: 8 }}>
-                      We leave these blank rather than guess. You can type them in the form yourself.
+                      We leave these blank rather than guess. If you can see them on the document, type them here.
+                      They are saved as your corrections, not as something we read.
                     </p>
+                    {doc.missing_fields.filter(f => f !== "first_name" && f !== "last_name").map(f => (
+                      <label className="f" key={f}>
+                        <span className="cap">{fieldLabelFromName(f)}</span>
+                        <input className="ctl" value={missingValues[f] ?? ""}
+                               onChange={e => setMissingValues(x => ({...x, [f]: e.target.value}))} />
+                      </label>
+                    ))}
                   </div>
                 )}
 

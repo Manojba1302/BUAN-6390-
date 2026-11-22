@@ -29,6 +29,6 @@ export function LenderInvitation({onAccepted}: {onAccepted:(id:string)=>void}) {
   }
   return <section className="card"><h2>Start your lender application</h2>
     {info && !done && <><p>{info.officer} at {info.lender} invited you to start a new application. You choose which documents to send.</p>
-    <button disabled={busy} onClick={()=>void confirm()}>Accept and start application</button></>}
+    <button type="button" className="btn" disabled={busy} onClick={()=>void confirm()}>{busy ? "Starting…" : "Accept and start application"}</button></>}
     <p role="status">{message || (!info ? "Checking invitation…" : "")}</p></section>;
 }

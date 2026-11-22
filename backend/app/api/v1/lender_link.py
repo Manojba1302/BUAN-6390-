@@ -83,10 +83,19 @@ def lender_request(method,path,**kwargs):
     except httpx.RequestError:
         raise HTTPException(503,"Lender service unavailable. Retry to confirm delivery.")
     if result.status_code==409:
-        raise HTTPException(409,"Refresh the document request and choose a new version.")
-    if result.status_code!=200:
+        raise HTTPException(409,closed_reason(result) or "Refresh the document request and choose a new version.")
+    if result.status_code not in (200,201):
         raise HTTPException(404 if result.status_code==404 else 503,"Lender or loan unavailable.")
     return result.json()
+
+
+def closed_reason(result) -> str | None:
+    """HomeDeed's own words when the loan itself is closed or complete; they are written for the borrower."""
+    try:
+        detail=str(result.json().get("detail",""))
+    except ValueError:
+        return None
+    return detail if "loan" in detail.lower() else None
 
 
 def linked_lenders(customer_id: UUID, app: UUID) -> list:
@@ -124,3 +133,27 @@ def deliver(app: UUID,loan: UUID,file_id: UUID,request_id: UUID | None=None,cust
 def requests_for_loan(app: UUID,loan: UUID,customer: Customer=Depends(current_customer),db: Session=Depends(get_db)):
     _owned(db,app,customer)
     return lender_request("GET",f"/internal/requests/{customer.customer_id}/{app}/{loan}")
+
+
+class Message(BaseModel):
+    body: str = Field(min_length=1, max_length=4000)
+    model_config = {"extra":"forbid"}
+
+
+@router.get("/applications/{app}/lenders/{loan}/messages")
+def messages(app: UUID,loan: UUID,customer: Customer=Depends(current_customer),db: Session=Depends(get_db)):
+    """Messages with the loan team (Vijay, Q1 and Q18): people writing to people, separate from the AI chat."""
+    _owned(db,app,customer)
+    return lender_request("GET",f"/internal/messages/{customer.customer_id}/{app}/{loan}")
+
+
+@router.post("/applications/{app}/lenders/{loan}/messages")
+def send_message(app: UUID,loan: UUID,body: Message,customer: Customer=Depends(current_customer),db: Session=Depends(get_db)):
+    _owned(db,app,customer)
+    if not body.body.strip():
+        raise HTTPException(422,"Write a message first.")
+    name=" ".join(p for p in (customer.first_name,customer.last_name) if p) or "Borrower"
+    sent=lender_request("POST",f"/internal/messages/{customer.customer_id}/{app}/{loan}",json={"body":body.body,"name":name})
+    audit.record(db,action="lender.message_sent",customer_id=customer.customer_id,application_id=app)
+    db.commit()
+    return sent

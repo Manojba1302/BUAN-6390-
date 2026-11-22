@@ -288,4 +288,16 @@ def _application_or_policy(body, db, customer):
     if reply is not None:
         evaluation.route("application_status")
         return reply
+    topic = chat_scope.lender_held(body.question)
+    if topic and not _has_other_documents(db, customer, body.application_id):
+        evaluation.route("lender_held")
+        return chat_scope.lender_held_reply(topic)
     return _policy_reply(body.question, chat_evidence.needs_general(db, customer, body.application_id, body.question))
+
+
+def _has_other_documents(db, customer, application_id):
+    """An "Other" file (a Loan Estimate, a credit report) might hold lender figures, so search those instead."""
+    query = select(File.file_id).where(File.customer_id == customer.customer_id, File.document_tag == "other", File.status == "completed")
+    if application_id:
+        query = query.where(File.application_id == application_id)
+    return db.scalar(query.limit(1)) is not None

@@ -61,6 +61,8 @@ services:
       RABBITMQ_URL: amqp://${RABBITMQ_USER:-homeflow}:${RABBITMQ_PASSWORD:-homeflow}@rabbitmq:5672/
       S3_ENDPOINT: http://minio:9000
       OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://ollama:11434}
+      SMTP_HOST: host.docker.internal   # HomeDeed's Mailpit: one shared inbox at localhost:8026
+      SMTP_PORT: "1026"
       PYTHONPATH: /srv/shared
       SHARED_DIR: /srv/shared
     ports:

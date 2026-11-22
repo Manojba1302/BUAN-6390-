@@ -12,7 +12,7 @@ import { validate } from "./format";
 import { Icon } from "./icons";
 import { FormStep, type Provenance } from "./Steps";
 import { FootNav, Rail, StepHero, useToast } from "./ui";
-import { SendDocument } from "./SendDocument";
+import { LoanTeam } from "./LoanTeam";
 import { LenderInvitation } from "./LenderInvitation";
 import { VaultHome } from "./VaultHome";
 import type {
@@ -384,7 +384,8 @@ export function App() {
           {!inApplication || !appId || !stepSpec ? (
             <VaultHome firstName={user.first_name || undefined} documents={vaultDocuments} applications={applications}
                        onOpen={setOpenDoc} onChanged={() => void refreshVault().catch(() => {})}
-                       onContinue={a => void openApplication(a.application_id, a.current_step ?? 0)} />
+                       onContinue={a => void openApplication(a.application_id, a.current_step ?? 0)}
+                       team={<LoanTeam applications={applications} documents={vaultDocuments} onChanged={() => void refreshVault().catch(() => {})} />} />
           ) : <>
           <p className="application-title">My Loan Application · {`HF-${appId.replaceAll("-", "").slice(0, 8).toUpperCase()}`}</p>
           {stepSpec.id === "documents" ? (
@@ -393,7 +394,7 @@ export function App() {
               {!documents.length && <p>No documents attached.</p>}
             </section> : <DocumentsStep applicationId={appId} checklist={checklist.map(c => ["Self-employed", "Retired", "Not currently employed", "Other"].includes(values.employmentStatus) && ["w2", "paystub"].includes(c.document_tag) ? { ...c, required_count: 0, guidance: "Optional for your current employment situation. You can still upload this document if it applies to you." } : c)} documents={documents} vaultDocuments={vaultDocuments}
                            header={<StepHero dictionary={dictionary} step={step} title="Your documents" lede={DOCUMENTS_LEDE} />}
-                           onUploaded={() => void load(appId)} onOpenDoc={setOpenDoc} />}<SendDocument key={appId} app={appId} documents={documents} /></>
+                           onUploaded={() => void load(appId)} onOpenDoc={setOpenDoc} />}<LoanTeam key={appId} applications={applications.filter(a => a.application_id === appId)} documents={vaultDocuments} onChanged={() => { void load(appId); void refreshVault().catch(() => {}); }} /></>
           ) : (
             <FormStep dictionary={dictionary} step={stepSpec} values={values} errors={errors}
                       provenance={provenance} declarations={declarations} rows={rows}

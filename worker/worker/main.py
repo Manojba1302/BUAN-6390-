@@ -33,8 +33,8 @@ def _s3():
 
 
 def handle(job: dict) -> None:
-    """Every file is read, identified and made searchable. Fields are pulled out only
-    once the file is attached to an application, from the text kept at the first read."""
+    """Every file is read, identified and made searchable. A loan document (any type but
+    Other) also has its fields pulled out, in the Vault or in an application alike."""
     file_id = job["file_id"]
     record = _claim(file_id)
     if record is None:
@@ -43,7 +43,7 @@ def handle(job: dict) -> None:
         document, outcome, chunks = _stored_document(file_id, record), "attached", None
     else:
         document, outcome, chunks = _read_and_index(file_id, record, auto=job.get("mode") == "auto")
-    fields = _extract_if_attached(file_id, document, outcome)
+    fields = _extract_if_typed(file_id, document, outcome)
     _finish(file_id, record, len(document["pages"]), outcome, len(fields), chunks)
     log.info("file %s: done (%s, %s fields)", file_id, outcome, len(fields))
 
@@ -94,11 +94,12 @@ def _adopt_type(file_id: str, record: dict, classification: dict) -> dict:
     return record | {"document_tag": found}
 
 
-def _extract_if_attached(file_id: str, document: dict, outcome: str) -> dict:
-    """Checked again here, after the slow read, so a file attached meanwhile is not missed."""
+def _extract_if_typed(file_id: str, document: dict, outcome: str) -> dict:
+    """The type is checked again here, after the slow read, because a mismatch may have
+    turned the file into Other meanwhile. No application is needed."""
     with db.session() as conn:
         record = db.fetch_file(conn, file_id)
-    if not record or not record["application_id"] or record["document_tag"] == "other" \
+    if not record or record["document_tag"] == "other" \
             or outcome not in ("matched", "mismatched", "attached"):
         return {}                     # Other has no fields; its type can be changed and read later
     fields = _extract_fields(file_id, document, record)
@@ -250,10 +251,16 @@ def main() -> None:
 
 def _validate_extraction(tag, fields):
     """A recognized W-2 must yield usable identity and wage evidence."""
+    def usable(payload):
+        value = (payload or {}).get("value")
+        return value is not None and bool(str(value).strip())
+
+    if tag in ("paystub", "bank_statement", "drivers_license", "ssn_card") and not any(usable(v) for v in fields.values()):
+        raise RuntimeError("No usable fields extracted. Retry reading or upload a clearer document.")
     if tag != "w2":
         return
     required = ("employee_name", "employer_name", "box1_wages")
-    missing = [key for key in required if not str((fields.get(key) or {}).get("value") or "").strip()]
+    missing = [key for key in required if not usable(fields.get(key))]
     if missing:
         raise RuntimeError("Incomplete W-2 extraction; could not read: " + ", ".join(missing) + ". Retry reading or upload a clearer document.")
 

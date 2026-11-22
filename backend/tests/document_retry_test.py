@@ -71,10 +71,10 @@ class IncompleteW2RetryTests(unittest.TestCase):
         row=SimpleNamespace(file_id=uuid4(),application_id=uuid4(),status="completed",document_tag="w2")
         self.assertTrue(documents._retry_allowed(db,row))
 
-    def test_unattached_vault_w2_is_not_offered_a_retry(self):
+    def test_unattached_vault_w2_missing_fields_is_offered_a_retry(self):
         db=Mock();db.scalar.return_value=False;db.scalars.return_value.all.return_value=[]
         row=SimpleNamespace(file_id=uuid4(),application_id=None,status="completed",document_tag="w2")
-        self.assertFalse(documents._retry_allowed(db,row))
+        self.assertTrue(documents._retry_allowed(db,row))
 
     def test_complete_w2_cannot_retry(self):
         db=Mock();db.scalar.return_value=False;db.scalars.return_value.all.return_value=[SimpleNamespace(field_name=k,corrected_value=None,value_normalized="value",value_raw="value") for k in ("employee_name","employer_name","box1_wages")]

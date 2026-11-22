@@ -78,17 +78,18 @@ class HandleTests(unittest.TestCase):
         self.assertEqual(fake.calls[15][2]["payload"], {"fields": 3, "chunks": 1, "outcome": "matched"})
         self.assertEqual(self.pages_kept, [{"text": "Wage and Tax Statement", "model_text": None, "method": "native_text", "ocr_confidence": None}])
 
-    def test_vault_upload_is_read_and_searchable_but_not_extracted(self):
+    def test_vault_upload_is_read_searchable_and_extracted(self):
         fake = FakeDb(record={**RECORD, "application_id": None})
         extract, md_written = self._run(fake)
-        extract.assert_not_called()
-        self.assertNotIn("save_extraction", fake.names())
+        extract.assert_called_once()
+        self.assertIn("save_extraction", fake.names())
         self.assertIn("replace_chunks", fake.names())
         self.assertTrue(md_written and self.pages_kept)
-        self.assertEqual(fake.calls[-1][2]["payload"], {"fields": 0, "chunks": 1, "outcome": "matched"})
+        self.assertEqual(fake.calls[-1][2]["payload"], {"fields": 3, "chunks": 1, "outcome": "matched"})
 
     def test_vault_mismatch_is_saved_as_other_not_refused(self):
-        fake = FakeDb(record={**RECORD, "document_tag": "paystub", "application_id": None})
+        fake = FakeDb(record={**RECORD, "document_tag": "paystub", "application_id": None},
+                      later={**RECORD, "document_tag": "other", "application_id": None})   # set_tag took effect
         extract, _ = self._run(fake, outcome="mismatched")
         self.assertIn(("set_tag", ("f1", "other"), {}), fake.calls)
         self.assertEqual(fake.calls[-2][1][1], "completed")
@@ -249,3 +250,22 @@ class ExtractionQualityTests(unittest.TestCase):
 
     def test_w2_requires_names_and_wages_but_allows_zero_wages(self):
         main._validate_extraction("w2", {key:{"value":value} for key,value in (("employee_name","Example Person"),("employer_name","Example Employer"),("box1_wages","0.00"))})
+
+
+class EmptyExtractionRegressionTests(unittest.TestCase):
+    def test_supported_types_reject_empty_or_blank_results(self):
+        for tag in ("paystub", "bank_statement", "drivers_license", "ssn_card"):
+            for fields in ({}, {"name": {"value": None}}, {"name": {"value": "  "}}):
+                with self.subTest(tag=tag, fields=fields):
+                    with self.assertRaisesRegex(RuntimeError, "No usable fields"):
+                        main._validate_extraction(tag, fields)
+
+    def test_partial_results_remain_reviewable(self):
+        main._validate_extraction("bank_statement", {"ending_balance": {"value": "0.00"}})
+
+    def test_zero_is_not_missing(self):
+        main._validate_extraction("w2", {"employee_name": {"value": "Test Person"},
+            "employer_name": {"value": "Test Employer"}, "box1_wages": {"value": 0}})
+
+    def test_other_documents_need_no_structured_fields(self):
+        main._validate_extraction("other", {})

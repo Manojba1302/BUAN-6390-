@@ -236,7 +236,7 @@ export function DocumentsStep(props: Props) {
             </div>
           )}
 
-          {Object.entries(stored).map(([id,copy]) => <div className="banner" role="status" key={id}><Icon name="info"/><div><b>Already saved - no new upload needed</b><p>{copy.application && copy.application !== applicationId ? "This file is linked to another application; it has not been moved." : copy.application ? "This file is already attached to this application." : "This file is in My Vault. Choose it from My Vault to attach it here."} {copy.status === "failed" ? "Reading failed. Open it and choose Retry reading." : ["queued","processing"].includes(copy.status) ? "Reading is still in progress." : "Its extracted details are available to review."}</p><button type="button" className="btn sec" onClick={() => {setActiveCat(null);discard();onOpenDoc(copy.id);}}>Review stored file</button></div></div>)}
+          {Object.entries(stored).map(([id,copy]) => <div className="banner" role="status" key={id}><Icon name="info"/><div><b>Already saved - no new upload needed</b><p>{copy.application && copy.application !== applicationId ? "This file is linked to another application; it has not been moved." : copy.application ? "This file is already attached to this application." : "This file is in My Vault. Choose it from My Vault to attach it here."} {copy.status === "failed" ? "Reading failed. Open it and choose Retry reading." : copy.status === "queued" ? "It is waiting to be read. You do not need to upload it again." : copy.status === "processing" ? "Reading is still in progress." : "Its extracted details are available to review."}</p><button type="button" className="btn sec" onClick={() => {setActiveCat(null);discard();onOpenDoc(copy.id);}}>Review stored file</button></div></div>)}
           {staged.length > 0 && (
             <div style={{ display: "flex", gap: 10, marginTop: 18, flexWrap: "wrap", alignItems: "center" }}>
               <button className="btn" onClick={() => void upload()} disabled={!ready.length || busy}>
@@ -447,7 +447,8 @@ export function DocCard({ doc, onOpen, mode, applicationId, onChanged }: {
 export function DocStatus({ doc }: { doc: DocumentSummary }) {
   // A file the customer moved from Other to the type HomeFlow saw counts as matched.
   const outcome = doc.classification?.detected_type === doc.document_tag ? "matched" : doc.classification?.outcome;
-  if (doc.status === "processing" || doc.status === "queued") return <span className="chip n">Reading it now</span>;
+  if (doc.status === "queued" || doc.status === "uploaded") return <span className="chip n">Waiting to be read</span>;
+  if (doc.status === "processing") return <span className="chip n">Reading it now</span>;
   if (doc.status === "failed") return <span className="chip r"><Icon name="alert" />Could not read</span>;
   if (outcome === "unreadable" && !doc.extracted_field_count) return <span className="chip w"><Icon name="alert" />Saved · unreadable</span>;
   if (doc.status === "completed" && doc.missing_field_count > 0) return <span className="chip w"><Icon name="alert" />Fields need review</span>;

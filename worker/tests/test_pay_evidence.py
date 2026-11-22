@@ -1,6 +1,11 @@
 import unittest
 import pay_evidence
 
+
+def fitz_width(text, size=11):
+    import fitz
+    return fitz.get_text_length(text, fontsize=size)
+
 class PayEvidenceTests(unittest.TestCase):
     def test_labelled_rate_and_title_are_distinct_from_gross(self):
         text = "Job Title: Student Assistant\nPay Rate: $617.50 Semimonthly\nGross Pay: $961.88"
@@ -8,6 +13,20 @@ class PayEvidenceTests(unittest.TestCase):
         self.assertEqual(fields["pay_rate"]["value"], "617.50")
         self.assertEqual(fields["pay_rate_basis"]["value"], "semimonthly")
         self.assertEqual(fields["position"]["value"], "Student Assistant")
+    def test_model_guesses_are_removed_before_fields_are_saved(self):
+        from worker.pipeline import _recover_evidence
+        page = {"text": "Pay period: 01/01/2026 - 01/15/2026\nGross pay: 1500.00", "method": "native_text"}
+        guessed = {key: {"value": value} for key, value in
+                   (("pay_rate", "1500.00"), ("pay_date", "2026-01-15"), ("pay_rate_basis", "weekly"))}
+        result = _recover_evidence("paystub", [page], guessed)
+        self.assertTrue({"pay_rate", "pay_date", "pay_rate_basis"}.isdisjoint(result))
+        self.assertEqual(result["gross_pay"]["value"], "1500.00")
+        page["text"] += "\nCheck date: 01/19/2026\nPay Rate: $25.50 Hourly"
+        result = _recover_evidence("paystub", [page], {})
+        self.assertEqual(result["pay_date"]["value"], "2026-01-19")
+        self.assertEqual(result["pay_rate"]["value"], "25.50")
+        self.assertEqual(result["pay_rate_basis"]["value"], "hourly")
+
     def test_gross_only_and_conflicting_rates_are_not_contractual_rates(self):
         self.assertEqual(pay_evidence.recover("paystub", [{"text": "Gross Pay: $961.88 Semimonthly"}], {}), {})
         result = pay_evidence.recover("paystub", [{"text": "Pay Rate: $617.50 Semimonthly\nPay Rate: $700.00 Semimonthly"}], {})
@@ -32,6 +51,73 @@ class PayEvidenceTests(unittest.TestCase):
             self.assertEqual(result["position"]["value"], "Student Assistant")
             self.assertEqual(result["pay_rate"]["value"], "617.50")
             self.assertEqual(result["pay_rate_basis"]["value"], "semimonthly")
+
+    def _column_page(self, document, rows, right_aligned=False):
+        page = document.new_page()
+        page.insert_text((410, 200), "This period")
+        page.insert_text((500, 200), "Year to date")
+        for y, label, current, ytd in rows:
+            page.insert_text((50, y), label)
+            if right_aligned:
+                page.insert_text((470 - fitz_width(current), y), current)
+                page.insert_text((565 - fitz_width(ytd), y), ytd)
+            else:
+                page.insert_text((410, y), current)
+                page.insert_text((500, y), ytd)
+        return page
+
+    def test_this_period_and_year_to_date_columns_are_read_by_position(self):
+        import fitz
+        with fitz.open() as document:
+            page = self._column_page(document, [(230, "Gross pay", "2,522.00", "52,460.00"),
+                                                (260, "Net pay", "1,951.97", "40,593.81")])
+            fields = pay_evidence.recover("paystub", [{"text": pay_evidence.aligned_labels(page), "page": 1}], {})
+        self.assertEqual(fields["gross_pay"]["value"], "2522.00")
+        self.assertEqual(fields["ytd_gross"]["value"], "52460.00")
+        self.assertEqual(fields["net_pay"]["value"], "1951.97")
+
+    def test_right_aligned_columns_are_read(self):
+        import fitz
+        with fitz.open() as document:
+            page = self._column_page(document, [(230, "Gross pay", "2,522.00", "52,460.00")], right_aligned=True)
+            fields = pay_evidence.recover("paystub", [{"text": pay_evidence.aligned_labels(page), "page": 1}], {})
+        self.assertEqual(fields["gross_pay"]["value"], "2522.00")
+        self.assertEqual(fields["ytd_gross"]["value"], "52460.00")
+
+    def test_two_gross_rows_or_no_header_read_nothing(self):
+        import fitz
+        with fitz.open() as document:
+            page = self._column_page(document, [(230, "Gross pay", "2,522.00", "52,460.00"),
+                                                (260, "Gross pay", "2,600.00", "55,060.00")])
+            self.assertNotIn("Gross pay:", pay_evidence.aligned_labels(page))
+            bare = document.new_page()
+            bare.insert_text((50, 230), "Gross pay")
+            bare.insert_text((410, 230), "2,522.00")
+            bare.insert_text((500, 230), "52,460.00")
+            self.assertEqual(pay_evidence.aligned_labels(bare), "")
+
+    def test_pay_date_on_the_line_after_its_label_is_read(self):
+        page = {"text": "Pay period:\n10/16/2026 - 10/31/2026\nPay date:\n11/05/2026\nPay frequency:\nSemi-monthly", "page": 1}
+        self.assertEqual(pay_evidence.printed_terms([page])["pay_date"]["value"], "2026-11-05")
+
+    def test_spelled_out_year_to_date_gross_is_read(self):
+        for printed in ("Year to date gross: $49,980.00", "Year-to-date gross pay: 49,980.00", "YTD Gross Earnings: 49,980.00"):
+            page = {"text": "Gross pay: $2,280.00\n" + printed, "page": 1}
+            found = pay_evidence.recover("paystub", [page], {})
+            self.assertEqual(found["ytd_gross"]["value"], "49980.00", printed)
+            self.assertEqual(found["gross_pay"]["value"], "2280.00", printed)
+
+    def test_payroll_advice_date_is_the_pay_date(self):
+        page = {"text": "Pay Begin Date:  08/16/2026 Business Unit: DAL01\nPay End Date:  08/31/2026 Advice Date:  09/15/2026", "page": 1}
+        self.assertEqual(pay_evidence.printed_terms([page])["pay_date"]["value"], "2026-09-15")
+
+    def test_advice_number_is_not_read_as_a_date(self):
+        page = {"text": "Advice #:  000000002240701\nAdvice Date:  09/15/2026", "page": 1}
+        self.assertEqual(pay_evidence.printed_terms([page])["pay_date"]["value"], "2026-09-15")
+
+    def test_two_different_pay_dates_read_nothing(self):
+        page = {"text": "Pay date:\n11/05/2026\nPay date: 11/20/2026", "page": 1}
+        self.assertNotIn("pay_date", pay_evidence.printed_terms([page]))
 
     def test_current_categories_and_explicit_zero_are_recovered(self):
         fields = pay_evidence.recover("paystub", [{"page":2,"text":"Regular earnings: $961.88\nOvertime: 0.00\nTotal deductions: 29.10\nFederal withholding: 29.10"}], {})

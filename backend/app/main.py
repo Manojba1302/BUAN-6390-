@@ -8,6 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.v1 import applications, auth, google_auth, chat, conversations, template_documents, documents, fields, health
 from app.api.v1 import lender_link
+from app.core import errors
 from app.core.config import settings
 from app.services import storage
 
@@ -18,6 +19,7 @@ logging.basicConfig(
 log = logging.getLogger(__name__)
 
 app = FastAPI(title=settings.app_name, version="1.0.0")
+errors.install(app)                          # 422 responses never repeat a password, token or code
 
 app.add_middleware(
     CORSMiddleware,

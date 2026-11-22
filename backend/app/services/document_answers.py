@@ -84,11 +84,25 @@ def answer(db, customer, application_id, question):
     files = named or files
     if not files:
         return {"answer": "No matching document is attached here. Upload or attach the document first." if application_id else "No matching document is in your vault yet. Upload it first.", "citations": [], "evidence": []}
-    if "employer_address" in fields and not _has_field(db, files, "employer_address"):
+    if application_id is None and "employer_address" in fields and not _has_field(db, files, "employer_address"):
         return None   # read before this field existed: let document search look in the page text instead
+    if application_id is None and _none_read(db, files, fields):
+        return None   # nothing asked for was read: document search answers from the page text, with citations
     reply = _reply(db, files, fields)
     reply["answer"] += monthly_note(db, files, question)
     return reply
+
+
+def _none_read(db, files, fields):
+    """True when every completed matching document lacks every non-sensitive field asked about.
+
+    Sensitive fields never fall through to page text, so an unread SSN is never quoted from a page.
+    """
+    wanted = [field for field in fields if field not in SENSITIVE and field != "date_of_birth"]
+    done = [file for file in files if file.status == "completed"]
+    if not wanted or len(wanted) != len(fields) or not done:
+        return False
+    return not any(_has_field(db, done, field) for field in wanted)
 
 
 def _reply(db, files, fields):

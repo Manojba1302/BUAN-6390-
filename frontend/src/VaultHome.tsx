@@ -2,7 +2,7 @@
  *  Top to bottom: a dark welcome block (greeting and your applications), then folders on
  *  the left and the chosen folder's documents in the centre, under a dark header with Upload documents,
  *  search and List / Cards. Uploads are read and filed on their own; they join a loan only when you say so. */
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { ApiError } from "./api";
 import { bytes } from "./format";
@@ -23,6 +23,8 @@ interface Props {
   onOpen: (fileId: string) => void;
   onChanged: () => void;
   onContinue: (app: ApplicationListItem) => void;
+  /** Shown in the welcome card: a chip per lender loan that opens the loan team's requests and messages. */
+  team?: ReactNode;
 }
 
 type Dialog = { kind: "retype" | "replace" | "versions" | "move"; doc: DocumentSummary } | { kind: "upload"; value: string; folder: string } | null;
@@ -68,7 +70,7 @@ export function VaultHome(props: Props) {
   return (
     <div className="vh vs">
       <Welcome firstName={props.firstName} applications={applications} lists={lists}
-               onContinue={props.onContinue} onDeleted={onChanged} />
+               onContinue={props.onContinue} onDeleted={onChanged} team={props.team} />
       <div className="vs-work">
         <FolderNav folders={folders} documents={documents} selected={folder} onSelect={pick} onOpen={onOpen}
                    onAdd={(value, f) => setDialog({ kind: "upload", value, folder: f })} onAddFolder={() => setAddingFolder(true)} onDeleteFolder={name => void deleteFolder(name)} />

@@ -1,6 +1,7 @@
 import {useEffect,useState} from "react";
 import {api} from "./api";
 import type {DocumentSummary} from "./types";
+import {LoanMessages} from "./LoanMessages";
 
 export function SendDocument({app,documents}:{app:string;documents:DocumentSummary[]}) {
   const [targets,setTargets]=useState<{loan_id:string;lender:string;stage:string}[]|null>(null);
@@ -8,6 +9,8 @@ export function SendDocument({app,documents}:{app:string;documents:DocumentSumma
   const [busy,setBusy]=useState(false);
   const [requests,setRequests]=useState<Awaited<ReturnType<typeof api.documentRequests>>>([]);
   const [rid,setRid]=useState(""),[refresh,setRefresh]=useState(0);
+  const stage=targets?.find(t=>t.loan_id===loan)?.stage ?? "";
+  const closed=["Complete","Exported","Withdrawn"].includes(stage);
   useEffect(()=>{let active=true;if(loan)api.documentRequests(app,loan).then(v=>{if(active)setRequests(v);}).catch(e=>{if(active)setMessage(e.message);});return()=>{active=false;};},[app,loan,refresh]);
   async function run(send:boolean) {
     setBusy(true); setMessage("");
@@ -35,6 +38,8 @@ export function SendDocument({app,documents}:{app:string;documents:DocumentSumma
     <label>Attached document<select className="ctl" value={file} onChange={e=>{setFile(e.target.value);setMessage("");}}>
       <option value="">Choose a document</option>{documents.map(d=><option key={d.file_id} value={d.file_id}>{d.original_name}</option>)}</select></label>
     <p className="hint">Uploading or attaching a file doesn't send it. Your lender gets a copy only when you press Send, and keeps it even if you later change or delete the original.</p>
-    <button className="btn" disabled={busy||!loan||!documents.some(d=>d.file_id===file)} onClick={()=>void run(true)}>Send to loan team</button></>}
-    <p role="status">{message}</p></section>;
+    {closed && <p className="hint">This loan is {stage.toLowerCase()}, so it can't take new documents. You can still message your loan team below.</p>}
+    <button className="btn" disabled={busy||closed||!loan||!documents.some(d=>d.file_id===file)} onClick={()=>void run(true)}>Send to loan team</button></>}
+    <p role="status">{message}</p>
+    {loan && <LoanMessages key={loan} app={app} loan={loan}/>}</section>;
 }

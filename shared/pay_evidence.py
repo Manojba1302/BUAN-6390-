@@ -1,9 +1,35 @@
 """Read explicit labelled rate/title only; earnings totals never become contractual rates."""
 import re
+from datetime import datetime
 from decimal import Decimal, InvalidOperation
 
 RATE = re.compile(r"Pay\s+Rate\s*:\s*\$?([\d,]+\.\d{2})\s+(Semi[ -]?monthly|Bi[ -]?weekly|Weekly|Monthly|Annual(?:ly)?|Hourly)\b", re.I)
 TITLE = re.compile(r"Job[ \t]+Title[ \t]*:[ \t]*([^\r\n]+?)(?=\s+Pay\s+Rate\s*:|\r?\n|$)", re.I)
+
+
+# The date may sit on the line after its label: many PDFs store the label and the value as separate pieces.
+ISSUE_DATE = re.compile(
+    r"\b(?:pay date|payment date|check date|cheque date|advice date|deposit date|date paid|date issued)[ \t]*:?[ \t]*(?:\r?\n[ \t]*)?"
+    r"(\d{4}-\d{2}-\d{2}|\d{1,2}[/-]\d{1,2}[/-]\d{4})\b", re.I)
+LABELLED_RATE = re.compile(
+    r"\b(?:pay rate|hourly rate|base rate|rate of pay)[ \t]*:?[ \t]*"
+    r"\$?[ \t]*(\d+(?:,\d{3})*(?:\.\d{1,4})?)(?![\d.,])", re.I)
+
+
+def printed_terms(pages):
+    candidates = {}
+    for page in pages:
+        text = page.get("text") or ""
+        for match in LABELLED_RATE.finditer(text):
+            _add(candidates, "pay_rate", match[1].replace(",", ""), match[0], page)
+        for match in ISSUE_DATE.finditer(text):
+            value = match[1].replace("/", "-")
+            try:
+                date = datetime.strptime(value, "%Y-%m-%d" if len(value.split("-")[0]) == 4 else "%m-%d-%Y")
+            except ValueError:
+                continue
+            _add(candidates, "pay_date", date.date().isoformat(), match[0], page)
+    return {key: next(iter(options.values())) for key, options in candidates.items() if len(options) == 1}
 
 
 def recover(tag, pages, existing):
@@ -70,13 +96,14 @@ def aligned_labels(page):
                 lines.append(label + " " + " ".join(values))
     lines.extend(_aligned_amounts(page, words))
     lines.extend(_summary_amounts(page, words))
+    lines.extend(_column_amounts(page, words))
     return "\n".join(lines)
 
 
 AMOUNT_LABELS = {
     "gross_pay": r"gross (?:pay|earnings)",
     "net_pay": r"net pay",
-    "ytd_gross": r"ytd gross",
+    "ytd_gross": r"(?:ytd gross(?: (?:pay|earnings))?|gross ytd|year[ -]to[ -]date gross(?: (?:pay|earnings))?)",
     "regular_pay": r"regular (?:pay|earnings)",
     "overtime_pay": r"overtime(?: (?:pay|earnings))?",
     "bonus_pay": r"bonus(?: pay)?",
@@ -150,6 +177,56 @@ def _earnings_amount(words, header, right, center):
         return None
     values = [w[4] for w in words if abs(w[2]-columns[0][2]) < 3 and abs((w[1]+w[3])/2-center) < 2 and re.fullmatch(r"[\d,]+\.\d{2}",w[4])]
     return values[0] if len(values) == 1 else None
+
+
+# "Gross pay   2,522.00   52,460.00" under a "This period | Year to date" header, where the PDF stores
+# the label and each amount as separate pieces, so the page text never puts them on one line.
+COLUMN_HEADERS = (("This Period", "Year to Date"), ("Current", "YTD"))
+COLUMN_ROWS = (("Gross Pay", "Gross pay", "Ytd gross"), ("Gross Earnings", "Gross pay", "Ytd gross"),
+               ("Net Pay", "Net pay", None))
+MONEY = re.compile(r"\$?[\d,]+\.\d{2}")
+
+
+def _column_amounts(page, words):
+    """Read gross and net pay by position: each amount belongs to the column header above it.
+
+    Only an unambiguous layout is read: one header pair on one row, the current column left of the
+    year-to-date column, one matching row label, and at most one amount under each header.
+    Anything else returns nothing, so a year-to-date figure is never read as the current one.
+    """
+    current, ytd = _column_headers(page)
+    if current is None:
+        return []
+    lines = []
+    for printed, current_label, ytd_label in COLUMN_ROWS:
+        rows = [r for r in page.search_for(printed) if r.y0 > current.y1]
+        if len(rows) != 1:
+            continue
+        row = rows[0]
+        center = (row.y0 + row.y1) / 2
+        amounts = [w for w in words if w[0] >= row.x1 and abs((w[1] + w[3]) / 2 - center) < 2
+                   and MONEY.fullmatch(w[4])]
+        under_current = [w[4] for w in amounts if _under(w, current) and not _under(w, ytd)]
+        under_ytd = [w[4] for w in amounts if _under(w, ytd) and not _under(w, current)]
+        if len(under_current) == 1:
+            lines.append(f"{current_label}: {under_current[0]}")
+        if ytd_label and len(under_ytd) == 1:
+            lines.append(f"{ytd_label}: {under_ytd[0]}")
+    return lines
+
+
+def _column_headers(page):
+    for left, right in COLUMN_HEADERS:
+        lefts, rights = page.search_for(left), page.search_for(right)
+        if len(lefts) == 1 and len(rights) == 1 and abs(lefts[0].y0 - rights[0].y0) < 3 \
+                and lefts[0].x1 < rights[0].x0:
+            return lefts[0], rights[0]
+    return None, None
+
+
+def _under(word, header, slack=12):
+    """The amount's horizontal span overlaps the header's, allowing for right- or left-aligned figures."""
+    return word[2] >= header.x0 - slack and word[0] <= header.x1 + slack
 
 
 SUMMARY_LABELS = ("TOTAL GROSS", "FED TAXABLE GROSS", "TOTAL TAXES", "TOTAL DEDUCTIONS", "NET PAY")

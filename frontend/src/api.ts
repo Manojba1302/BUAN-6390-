@@ -102,6 +102,8 @@ export const auth = {
 export const api = {
   lenders: (app:string) => request<{loan_id:string;lender:string;stage:string}[]>("/applications/"+app+"/lenders"),
   documentRequests:(app:string,loan:string)=>request<{request_id:string;title:string;status:string;reason:string|null;revision:number|null}[]>(`/applications/${app}/lenders/${loan}/requests`),
+  loanMessages:(app:string,loan:string)=>request<LoanThread>(`/applications/${app}/lenders/${loan}/messages`),
+  sendLoanMessage:(app:string,loan:string,body:string)=>request<{id:number;emailed:boolean}>(`/applications/${app}/lenders/${loan}/messages`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({body})}),
   sendDocument: (app:string,loan:string,file:string,rid?:string) => request<{status:string}>(`/applications/${app}/lenders/${loan}/documents/${file}${rid?"?request_id="+encodeURIComponent(rid):""}`,{method:"POST"}),
   lenderInvitation: (token:string, accept=false) => request<{lender:string; officer:string; application_id:string|null}>("/lender-invitations",{
     method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({token,accept})
@@ -198,3 +200,8 @@ export const api = {
 
 
 
+
+export interface LoanThread {
+  team:{lender:string;loan_officer:string;loan_officer_nmls:string|null;processor:string|null;stage:string};
+  messages:{id:number;sender_kind:"borrower"|"staff";sender_name:string;sender_role:string;body:string;created_at:string}[];
+}

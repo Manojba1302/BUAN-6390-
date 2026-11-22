@@ -207,8 +207,13 @@ def _recover_evidence(document_tag, source_pages, out):
     if document_tag == "paystub" and all(p.get("method") == "native_text" for p in source_pages):
         for key in pay_evidence.AMOUNT_LABELS:
             out.pop(key,None)
+    if document_tag == "paystub":
+        for key in ("pay_rate", "pay_rate_basis", "pay_date"):
+            out.pop(key, None)
+        out.update(pay_evidence.printed_terms(numbered))
     _drop_unlabelled_name_parts(source_pages, out)
     out.update(pay_evidence.recover(document_tag, numbered, out))
+    out = address_evidence.drop_issuer_address(document_tag, out)
     out.update(address_evidence.recover(document_tag, out))
     out.update(address_evidence.recover_pages(document_tag, numbered, out))
     if document_tag == "bank_statement" and all(p.get("method") == "native_text" for p in source_pages):
@@ -275,10 +280,16 @@ def _normalise(field: str, value: str) -> str | None:
     """Only where the conversion is unambiguous. Otherwise leave it alone."""
     if any(k in field for k in ("date", "period_start", "period_end")):
         return _as_date(value)
+    if field in TEXT_FIELDS:
+        return None   # words such as "Semi-monthly" or "hourly": stripping them to digits would leave only "-"
     if any(k in field for k in ("pay", "balance", "wages", "tax", "deposits", "withdrawals")):
         digits = re.sub(r"[^0-9.\-]", "", value)
-        return digits or None
+        return digits if re.search(r"\d", digits) else None
     return None
+
+
+# Named like amounts ("pay_...") but hold words, never numbers.
+TEXT_FIELDS = {"pay_frequency", "pay_rate_basis"}
 
 
 def _as_date(value: str) -> str | None:

@@ -1,6 +1,6 @@
 /** The vault page's pieces: the welcome block with your lender applications, the folder
  *  list, and the documents list with its dark header, filters, review strip and one Actions menu per document. */
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { api, ApiError } from "./api";
 import { applicationsOf, isIn } from "./Documents";
@@ -8,6 +8,7 @@ import { FOLDER_ICON, Icon } from "./icons";
 import { useToast } from "./ui";
 import { LOAN_KINDS, LOAN_TYPES, purposeName, reference, STORED_KINDS, vault, type ChecklistRow } from "./vault";
 import type { ApplicationListItem, DocumentSummary, VaultFolder } from "./types";
+import { useClosedApps } from "./LoanTeam";
 
 export const BUSY = ["uploaded", "queued", "processing"];
 const TONE: Record<string, string> = {
@@ -55,7 +56,7 @@ function greeting() {
 }
 
 /** The top of the vault: a greeting and one small pill per application. Applications start from a lender's invitation. */
-export function Welcome({ firstName, applications, lists, onContinue, onDeleted }: WelcomeProps) {
+export function Welcome({ firstName, applications, lists, onContinue, onDeleted, team }: WelcomeProps & { team?: ReactNode }) {
   const [deleting, setDeleting] = useState<ApplicationListItem | null>(null);
   return (
     <section className="vs-welcome" aria-labelledby="vs-hello">
@@ -64,12 +65,13 @@ export function Welcome({ firstName, applications, lists, onContinue, onDeleted 
         <div className="vs-greet">
           <h1 id="vs-hello">{greeting()}{firstName ? `, ${firstName}` : ""}</h1>
         </div>
-        {applications.length === 0 && <p className="vs-invite-note">Your loan officer will email you an invitation. Open it to start your application here.</p>}
+        {applications.length === 0 && !window.location.hash.includes("lender-invite=") && <p className="vs-invite-note">Your loan officer will email you an invitation. Open it to start your application here.</p>}
         {applications.length > 0 && <div className="vs-apps">
           <h2 id="vs-apps-title">Your applications</h2>
           <ul className="vs-pills" aria-labelledby="vs-apps-title">
             {applications.map(a => <AppPill key={a.application_id} app={a} rows={lists[a.application_id]} onContinue={onContinue} onDelete={() => setDeleting(a)} />)}
           </ul>
+          {team}
         </div>}
       </div>
       {ART}
@@ -82,6 +84,7 @@ function AppPill({ app, rows, onContinue, onDelete }: { app: ApplicationListItem
   const total = rows?.length ?? 5;
   const ready = rows ? rows.filter(r => r.have >= r.need).length : 0;
   const draft = app.status === "draft";
+  const closed = useClosedApps().includes(app.application_id);   // a closed lender loan keeps its application
   return (
     <li className="vs-pill-wrap">
       <button type="button" className="vs-pill" onClick={() => onContinue(app)} title={reference(app.application_id)}
@@ -92,7 +95,7 @@ function AppPill({ app, rows, onContinue, onDelete }: { app: ApplicationListItem
         <small>{draft ? `${ready} of ${total}` : "Sent"}</small>
         <Icon name="chevron" />
       </button>
-      {draft && <button type="button" className="vs-pill-x" onClick={onDelete} aria-label={`Delete draft ${purposeName(app.purpose)} ${reference(app.application_id)}`} title="Delete draft"><Icon name="trash" /></button>}
+      {draft && !closed && <button type="button" className="vs-pill-x" onClick={onDelete} aria-label={`Delete draft ${purposeName(app.purpose)} ${reference(app.application_id)}`} title="Delete draft"><Icon name="trash" /></button>}
     </li>
   );
 }

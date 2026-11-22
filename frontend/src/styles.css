@@ -757,3 +757,14 @@ select.ctl{appearance:none;background-image:url("data:image/svg+xml;utf8,<svg xm
 /* Draft answer while the model is still writing; replaced by the verified answer. */
 .chat-draft>p{color:#5f7a88}
 .chat-draft>small{display:block;font-size:11px;color:#7c95a1}
+
+/* Messages with the loan team (in "Share with your lender"). */
+.loan-messages { margin-top: 18px; padding-top: 14px; border-top: 1px solid #e6e1d8; display: grid; gap: 10px; }
+.loan-messages h3 { margin: 0; }
+.loan-messages .thread { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; max-height: 320px; overflow-y: auto; }
+.loan-messages .msg { max-width: 85%; padding: 8px 12px; border-radius: 12px; background: #f3f0ea; }
+.loan-messages .msg.mine { justify-self: end; background: #e3efe7; }
+.loan-messages .msg small { color: #6b6459; font-size: 12px; }
+.loan-messages .msg p { margin: 2px 0 0; white-space: pre-wrap; }
+.loan-messages .composer { display: flex; gap: 8px; align-items: flex-end; }
+.loan-messages .composer textarea { flex: 1; resize: vertical; }

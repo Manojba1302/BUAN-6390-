@@ -217,7 +217,7 @@ def get_document(file_id: UUID, db: Session = Depends(get_db),
         "page": e.page, "evidence_quote": e.evidence_quote, "method": e.method,
         "review_state": e.review_state,
     } for e in db.scalars(select(Extraction).where(Extraction.file_id == file_id))]
-    detail["missing_fields"] = _missing_fields(detail["document_tag"], detail["extractions"]) if row.application_id else []
+    detail["missing_fields"] = _missing_fields(detail["document_tag"], detail["extractions"]) if row.status == "completed" else []
     detail["can_retry"] = _retry_allowed(db, row)
     return detail
 
@@ -255,33 +255,55 @@ def correct(file_id: UUID, batch: CorrectionBatch, db: Session = Depends(get_db)
             customer: Customer = Depends(current_customer)) -> dict:
     """A correction never destroys what the model read."""
     row = _owned_file(db, file_id, customer)
-    changed = 0
-    for item in batch.corrections:
-        ext = _correction_extraction(db, row, item)
-        if ext is None or ext.file_id != file_id:
-            continue
-        ext.corrected_value = item.value
-        ext.review_state = "corrected"
-        changed += 1
-
+    outcomes = [_apply_correction(db, row, item) for item in batch.corrections]
+    changed, confirmed = outcomes.count("corrected"), outcomes.count("confirmed")
     audit.record(db, action="extraction.corrected", customer_id=customer.customer_id,
                  application_id=row.application_id, file_id=file_id,
-                 payload={"count": changed})
+                 payload={"count": changed, "confirmed": confirmed})
     db.flush()
     from app.services import prefill
     for application in attachments.applications_of(db, row.file_id):
         prefill.apply_file(db, file=row, application_id=application.application_id, commit=False)
     db.commit()
-    return {"corrected": changed}
+    return {"corrected": changed, "confirmed": confirmed}
+
+
+def _apply_correction(db: Session, row: File, item: CorrectionIn) -> str | None:
+    """'corrected' when the value changed or was added, 'confirmed' when the customer kept what was read."""
+    ext = _correction_extraction(db, row, item)
+    if ext is None or ext.file_id != row.file_id:
+        return None
+    if ext.corrected_value is None and ext.extraction_id is not None and _same_value(item.value, _shown_value(ext)):
+        ext.review_state = "confirmed"   # the customer agreed with what was read; nothing was edited
+        return "confirmed"
+    ext.corrected_value = item.value
+    ext.review_state = "corrected"
+    return "corrected"
+
+
+def _shown_value(e: Extraction) -> str:
+    """The value the customer saw: the same rule get_document uses."""
+    if e.corrected_value is not None:
+        return e.corrected_value
+    return money_values.amount(e.field_name, e.value_raw or "", e.evidence_quote or "") or e.value_normalized or e.value_raw or ""
+
+
+def _same_value(a: str | None, b: str | None) -> bool:
+    def plain(value):
+        text = " ".join(str(value or "").split()).casefold()
+        return text.replace("$", "").replace(",", "")
+    return plain(a) == plain(b)
 
 
 def _correction_extraction(db: Session, row: File, item: CorrectionIn) -> Extraction | None:
+    """The row to change: by its id, or by field name, which also lets the customer supply a value
+    the reader missed. A field this document type does not carry is refused."""
     if item.extraction_id:
         return db.get(Extraction, item.extraction_id)
-    if item.field_name not in ("first_name", "last_name"):
+    if not item.field_name:
         return None
     if item.field_name not in (doc_types.get_type(row.document_tag) or {}).get("extract", {}):
-        raise HTTPException(400, "Name field not supported for this type")
+        raise HTTPException(400, f"{item.field_name} is not read from this type of document.")
     ext = db.scalar(select(Extraction).where(
         Extraction.file_id == row.file_id, Extraction.field_name == item.field_name))
     if ext is None:
@@ -362,6 +384,15 @@ def _after_attach(db: Session, row: File, application_id: UUID) -> None:
     _queue_file(db, row, mode="extract")
 
 
+def _extract_in_vault(db: Session, row: File) -> None:
+    """A Vault document given a loan type is read for its fields too, from the kept text."""
+    if row.status != "completed" or not _needs_extraction(db, row):
+        return
+    row.status, row.error_detail, row.attempts = "queued", None, 0
+    db.commit()
+    _queue_file(db, row, mode="extract")
+
+
 def _needs_extraction(db: Session, row: File) -> bool:
     spec = doc_types.get_type(row.document_tag)
     if not spec or not spec.get("extract"):
@@ -400,6 +431,8 @@ def change_type(file_id: UUID, body: TypeIn, db: Session = Depends(get_db),
     db.commit()
     for application_id in attached:
         _after_attach(db, row, application_id)
+    if not attached:
+        _extract_in_vault(db, row)
     return _summary(db, row)
 
 
@@ -560,7 +593,7 @@ SELECT d.root AS file_id, d.version, l.label, m.file_id IS NOT NULL AS has_md,
 
 def _format_summary(row, cls, found, apps, meta):
     label, has_md, unindexed, version = meta.label, meta.has_md, meta.unindexed, meta.version
-    missing = _missing_fields(row.document_tag, found) if row.application_id else []   # fields come at attach
+    missing = _missing_fields(row.document_tag, found) if row.status == "completed" else []   # nothing is missing before it is read
     return {
         "extracted_field_count": sum(bool(e["value"]) for e in found),
         "missing_field_count": len(missing),
@@ -617,7 +650,7 @@ def _unindexed(db, row) -> bool:
 def _retry_allowed(db, row):
     if row.status == "failed" or _unindexed(db, row):
         return True
-    if row.status != "completed" or row.document_tag not in KEY_FIELDS or not row.application_id:
+    if row.status != "completed" or row.document_tag not in KEY_FIELDS:
         return False
     rows = db.scalars(select(Extraction).where(Extraction.file_id == row.file_id)).all()
     have = {e.field_name for e in rows if (e.corrected_value if e.corrected_value is not None else e.value_normalized or e.value_raw)}

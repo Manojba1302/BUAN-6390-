@@ -14,6 +14,34 @@ def comparable(value):
     return re.sub(r"[^a-z0-9]", "", str(value).lower())
 
 
+# The organization that printed the document, whose own address must never become the person's address.
+ISSUER_FIELDS = {"bank_statement": "institution", "w2": "employer_name", "paystub": "employer_name"}
+BANK_WORDS = re.compile(r"\b(?:bank|credit union|federal savings|savings and loan)\b|\bN\.\s?A\.(?!\w)", re.I)
+
+
+def _issuer_quote(tag, fields, quote):
+    """True when an address quote is the issuer's line (bank or employer), not the person's."""
+    text = comparable(quote)
+    owner = comparable((fields.get(OWNER_FIELDS.get(tag)) or {}).get("value") or "")
+    if owner and owner in text:
+        return False
+    issuer = comparable((fields.get(ISSUER_FIELDS.get(tag)) or {}).get("value") or "")
+    if issuer and len(issuer) >= 4 and issuer in text:
+        return True
+    return tag == "bank_statement" and bool(BANK_WORDS.search(str(quote)))
+
+
+def drop_issuer_address(tag, fields):
+    """Remove every address part when any of them was read from the bank's or employer's own address line.
+    The parts go together, so a half-bank, half-person address can never be kept. recover_pages then
+    looks for the address printed under the person's name instead."""
+    if tag not in ISSUER_FIELDS:
+        return fields
+    if not any(_issuer_quote(tag, fields, (fields.get(key) or {}).get("quote") or "") for key in PARTS if fields.get(key)):
+        return fields
+    return {key: value for key, value in fields.items() if key not in PARTS}
+
+
 def recover(tag, fields):
     owner = fields.get(OWNER_FIELDS.get(tag)) or {}
     name, quote = str(owner.get("value") or ""), str(owner.get("quote") or "")

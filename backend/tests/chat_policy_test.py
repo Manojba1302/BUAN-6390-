@@ -44,3 +44,21 @@ class ApplicationScopeTests(unittest.TestCase):
         db = Mock()
         self.assertIsNone(_check_application(db, Mock(), None))
         db.get.assert_not_called()
+
+
+class LenderHeldTopicTests(unittest.TestCase):
+    def test_lender_figures_are_recognised(self):
+        for q, topic in (("What is my credit score?", "credit score"), ("What's my FICO?", "credit score"),
+                         ("What is my mortgage interest rate?", "interest rate"), ("What APR will I get?", "interest rate"),
+                         ("How much can I borrow?", "loan amount"), ("When is my closing date?", "closing date or costs")):
+            self.assertEqual(chat_scope.lender_held(q), topic, q)
+
+    def test_document_questions_are_not_lender_figures(self):
+        for q in ("What is my net pay?", "How much interest did I earn on my bank statement?", "What is my ending balance?",
+                  "What was my rent payment?", "Who is my employer?"):
+            self.assertIsNone(chat_scope.lender_held(q), q)
+
+    def test_reply_sends_the_borrower_to_their_loan_team(self):
+        answer = chat_scope.lender_held_reply("credit score")
+        self.assertIn("don't show your credit score", answer["answer"])
+        self.assertEqual((answer["citations"], answer["evidence"]), ([], []))

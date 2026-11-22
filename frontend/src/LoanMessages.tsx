@@ -1,0 +1,39 @@
+import {useEffect,useState} from "react";
+import {api,type LoanThread} from "./api";
+
+/** Messages with the loan team on one lender's loan. People writing to people, separate from the AI assistant. */
+export function LoanMessages({app,loan}:{app:string;loan:string}) {
+  const [thread,setThread]=useState<LoanThread|null>(null);
+  const [draft,setDraft]=useState(""), [error,setError]=useState(""), [busy,setBusy]=useState(false);
+  const [notice,setNotice]=useState("");
+  const load=()=>api.loanMessages(app,loan).then(setThread);
+  useEffect(()=>{let active=true;api.loanMessages(app,loan).then(v=>{if(active)setThread(v);}).catch(e=>{if(active)setError(e.message);});return()=>{active=false;};},[app,loan]);
+  async function send() {
+    if(!draft.trim()){setError("Write a message first.");return;}
+    setBusy(true);setError("");setNotice("");
+    try{
+      const result=await api.sendLoanMessage(app,loan,draft);setDraft("");
+      setNotice(result.emailed?"Message saved and email notification sent.":"Message saved, but an email notification could not be sent to everyone. Your loan team can read it in HomeDeed. Do not resend the message.");
+      await load().catch(()=>setError("Your message was saved, but the conversation could not refresh. Reload the page to view it."));
+    }
+    catch(e){setError(e instanceof Error?e.message:"Message not sent. Please try again.");}
+    finally{setBusy(false);}
+  }
+  if(!thread) return <section className="loan-messages" aria-label="Messages with your loan team"><h3>Messages with your loan team</h3><p className="hint">{error||"Loading messages…"}</p></section>;
+  const t=thread.team;
+  return <section className="loan-messages" aria-label="Messages with your loan team">
+    <h3>Messages with your loan team</h3>
+    <p className="hint">Loan officer <strong>{t.loan_officer}</strong>{t.loan_officer_nmls?` (NMLS ${t.loan_officer_nmls})`:""}{t.processor?<> · Processor <strong>{t.processor}</strong></>:null}.
+      Questions about rates or loan terms go to your loan officer.</p>
+    <ol className="thread">{thread.messages.length?thread.messages.map(m=><li key={m.id} className={m.sender_kind==="borrower"?"msg mine":"msg"}>
+      <small>{m.sender_name} · {m.sender_role} · {new Date(m.created_at).toLocaleString()}</small><p>{m.body}</p></li>)
+      :<li className="hint">No messages yet. Your loan team sees what you write here.</li>}</ol>
+    {t.stage!=="Withdrawn"&&<div className="composer">
+      <textarea className="ctl" rows={2} maxLength={4000} value={draft} aria-label="Message to your loan team" placeholder="Write to your loan team"
+                onChange={e=>{setDraft(e.target.value);setError("");}}/>
+      <button className="btn" disabled={busy} onClick={()=>void send()}>{busy?"Sending…":"Send message"}</button></div>}
+    {notice&&<p role="status" className="hint">{notice}</p>}
+    {error&&<p role="alert" className="error">{error}</p>}
+    <p className="hint">Email notifications say that you wrote, not what you wrote. The AI assistant can't read these messages.</p>
+  </section>;
+}
