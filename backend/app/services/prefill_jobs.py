@@ -59,7 +59,6 @@ def run_one(engine):
 
 
 def start(engine):
-    install(engine)
     stop = Event()
     def run():
         while not stop.is_set():

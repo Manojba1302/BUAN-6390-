@@ -5,15 +5,17 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { api, ApiError } from "./api";
+import { api, ApiError, type LenderStatus, type WithdrawalStatus } from "./api";
 import { LoanMessages } from "./LoanMessages";
 import { LOAN_KINDS, vault } from "./vault";
 import type { ApplicationListItem, DocumentSummary } from "./types";
 
 type Req = { request_id: string; title: string; status: string; reason: string | null; revision: number | null };
-type TeamLoan = { app: string; loan_id: string; lender: string; stage: string; requests: Req[] };
+type TeamLoan = { app: string; loan_id: string; lender: string; stage: string; lender_status?: LenderStatus;
+  withdrawal_status?: WithdrawalStatus | null; requests: Req[] };
 
-const CLOSED = ["Complete", "Exported", "Withdrawn"];
+const CLOSED = ["Complete", "Exported", "Withdrawn", "Expired"];
+const lenderUnavailable = (loan: TeamLoan) => loan.lender_status === "suspended" || loan.lender_status === "closed";
 const isOpen = (r: Req) => r.status === "requested" || r.status === "rejected";
 const hd = (id: string) => `HD-${id.replaceAll("-", "").slice(0, 8).toUpperCase()}`;
 const errorText = (e: unknown) => e instanceof ApiError || e instanceof Error ? e.message : "That didn't work. Please try again.";
@@ -39,37 +41,74 @@ export function rankForRequest(docs: DocumentSummary[], title: string): Document
     .sort((a, b) => score(b) - score(a) || Date.parse(b.uploaded_at ?? "") - Date.parse(a.uploaded_at ?? ""));
 }
 
-/** Applications whose lender loan is closed. The Vault hides "Delete draft" for them. */
-let closedApps: string[] = [];
-export function useClosedApps(): string[] {
-  const [ids, setIds] = useState(closedApps);
+type LoanLinkStatus = "private" | "linked" | "withdrawal-pending" | "withdrawn" | "expired";
+let loanLinks = new Map<string, LoanLinkStatus>();
+export function useApplicationLoanStatus(appId: string): LoanLinkStatus | undefined {
+  const [status, setStatus] = useState(() => loanLinks.get(appId));
   useEffect(() => {
-    const update = () => setIds(closedApps);
-    window.addEventListener("homeflow:closed-apps", update);
-    return () => window.removeEventListener("homeflow:closed-apps", update);
-  }, []);
-  return ids;
+    const update = () => setStatus(loanLinks.get(appId));
+    window.addEventListener("homeflow:loan-links", update);
+    update();
+    return () => window.removeEventListener("homeflow:loan-links", update);
+  }, [appId]);
+  return status;
 }
 
-function useTeamLoans(applications: ApplicationListItem[]) {
-  const [loans, setLoans] = useState<TeamLoan[] | null>(null);
-  const [error, setError] = useState("");
+function linkStatus(loans: TeamLoan[]): LoanLinkStatus {
+  if (!loans.length) return "private";
+  if (loans.every(loan => loan.stage === "Withdrawn")) return "withdrawn";
+  if (loans.every(loan => loan.stage === "Expired")) return "expired";
+  if (loans.some(loan => loan.withdrawal_status === "pending")) return "withdrawal-pending";
+  return "linked";
+}
+async function loadApplicationLoans(app: string): Promise<TeamLoan[]> {
+  const targets = await api.lenders(app);
+  return Promise.all(targets.map(async target => ({
+    app, ...target, requests: await api.documentRequests(app, target.loan_id),
+  })));
+}
+
+function useTeamLoans(applications: ApplicationListItem[], panelOpen: boolean) {
   const apps = applications.map(a => a.application_id).join(",");
+  const [snapshot, setSnapshot] = useState<{ apps: string; loans: TeamLoan[]; error: string }>();
+  const generation = useRef(0);
   const load = useCallback(async () => {
-    const found: TeamLoan[] = [];
-    for (const app of apps ? apps.split(",") : []) {
-      const targets = await api.lenders(app).catch(() => []);
-      for (const t of targets) {
-        const requests = await api.documentRequests(app, t.loan_id).catch(() => [] as Req[]);
-        found.push({ app, ...t, requests });
-      }
-    }
-    setLoans(found);
-    closedApps = found.filter(l => CLOSED.includes(l.stage)).map(l => l.app);
-    window.dispatchEvent(new Event("homeflow:closed-apps"));
+    const request = ++generation.current;
+    const scope = apps ? apps.split(",") : [];
+    const results = await Promise.allSettled(scope.map(loadApplicationLoans));
+    if (generation.current !== request) return;
+    const failed = results.find(result => result.status === "rejected");
+    setSnapshot(previous => ({
+      apps,
+      loans: results.flatMap((result, index) => result.status === "fulfilled" ? result.value
+        : previous?.loans.filter(loan => loan.app === scope[index]) ?? []),
+      error: failed?.status === "rejected" ? errorText(failed.reason) : "",
+    }));
+    updateLoanLinks(scope, results);
   }, [apps]);
-  useEffect(() => { load().catch(e => { setError(errorText(e)); setLoans([]); }); }, [load]);
-  return { loans, error, load };
+  useEffect(() => {
+    void load();
+    const refresh = () => { if (document.visibilityState === "visible") void load(); };
+    document.addEventListener("visibilitychange", refresh);
+    const timer = window.setInterval(refresh, panelOpen ? 30_000 : 60_000);
+    return () => {
+      generation.current++;
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [load, panelOpen]);
+  return { loans: snapshot?.apps === apps ? snapshot.loans : [], error: snapshot?.apps === apps ? snapshot.error : "", load };
+}
+
+function updateLoanLinks(scope: string[], results: PromiseSettledResult<TeamLoan[]>[]) {
+  const updated = new Map(loanLinks);
+  results.forEach((result, index) => {
+    const app = scope[index];
+    if (result.status === "fulfilled") updated.set(app, linkStatus(result.value));
+    else if (updated.get(app) === "private") updated.delete(app);
+  });
+  loanLinks = updated;
+  window.dispatchEvent(new Event("homeflow:loan-links"));
 }
 
 /** Pick a Vault file for one request. The best match is selected for you. */
@@ -124,8 +163,8 @@ function RequestRow({ loan, req, docs, open, place, onOpen, onDone }: {
       const tag = guessTag(req.title);
       const folder = LOAN_KINDS.find(k => k.tag === tag)?.folder ?? "";
       const saved = await vault.upload(f, tag ?? "other", folder, null, { auto: !tag, applicationId: loan.app });
-      await api.sendDocument(loan.app, loan.loan_id, saved.duplicate_of ?? saved.file_id, req.request_id);
-      onDone(`${req.title} uploaded and sent to ${loan.lender}.`);
+      const result = await api.sendDocument(loan.app, loan.loan_id, saved.duplicate_of ?? saved.file_id, req.request_id);
+      onDone(result.status === "sent_email_failed" ? `${req.title} sent. The email to your loan team could not be delivered.` : `${req.title} uploaded and sent to ${loan.lender}.`);
     } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
   }
   const rejected = req.status === "rejected";
@@ -169,13 +208,16 @@ function usePanel(open: boolean, onClose: () => void) {
 }
 
 /** The side panel: a ring for how much is sent, then To send / Sent / Messages. */
-function TeamPanel({ loan, docs, note, onDone, onClose }: { loan: TeamLoan; docs: DocumentSummary[]; note: string; onDone: (note: string) => void; onClose: () => void }) {
+function TeamPanel({ loan, docs, note, error, onRetry, onDone, onClose }: { loan: TeamLoan; docs: DocumentSummary[]; note: string; error: string; onRetry: () => void; onDone: (note: string) => void; onClose: () => void }) {
   const close = usePanel(true, onClose);
-  const closed = CLOSED.includes(loan.stage);
+  const unavailable = lenderUnavailable(loan);
+  const closed = unavailable || CLOSED.includes(loan.stage);
   const open = loan.requests.filter(isOpen);
   const sent = loan.requests.filter(r => r.status === "received" || r.status === "accepted");
   const total = loan.requests.length;
-  const [tab, setTab] = useState<"send" | "sent" | "talk">(closed || !open.length ? (sent.length ? "sent" : "talk") : "send");
+  const [selectedTab, setTab] = useState<"send" | "sent" | "talk" | null>(null);
+  const tab = selectedTab && !(closed && selectedTab === "send") ? selectedTab
+    : !closed && open.length ? "send" : sent.length ? "sent" : "talk";
   const [current, setCurrent] = useState(open[0]?.request_id ?? "");
   const shownCurrent = open.some(r => r.request_id === current) ? current : open[0]?.request_id ?? "";
   const pct = total ? Math.round(sent.length / total * 100) : 0;
@@ -194,17 +236,18 @@ function TeamPanel({ loan, docs, note, onDone, onClose }: { loan: TeamLoan; docs
           </div>
           <div className="lt-sum">
             <span className="lt-ringbig" style={{ ["--pct" as string]: `${pct}%` }} role="img" aria-label={`${sent.length} of ${total} sent`}><span>{sent.length}/{total}</span></span>
-            <span><b>{closed ? `This loan is ${loan.stage.toLowerCase()}` : open.length ? `${open.length} ${open.length === 1 ? "document" : "documents"} needed` : total ? "Everything is sent" : "Nothing asked for yet"}</b>
-              <small>{closed ? "It can't take new documents. You can still message your loan team." : open.length ? "Pick each one from your Vault or upload it" : total ? "Your loan team is reviewing what you sent" : "Requests from your loan team show up here"}</small></span>
+            <span><b>{unavailable ? "Your lender is unavailable" : closed ? `This loan is ${loan.stage.toLowerCase()}` : open.length ? `${open.length} ${open.length === 1 ? "document" : "documents"} needed` : total ? "Everything is sent" : "Nothing asked for yet"}</b>
+              <small>{unavailable ? "You can review your history. Sending documents and messages is paused." : closed ? "This loan can’t receive new documents." : open.length ? "Pick each one from your Vault or upload it" : total ? "Your loan team is reviewing what you sent" : "Requests from your loan team show up here"}</small></span>
           </div>
         </header>
         <div className="lt-pb">
+          {error && <p className="lt-error" role="alert">Couldn’t refresh your loan team. {error} <button type="button" className="btn sec" onClick={onRetry}>Retry</button></p>}
           {note && <p className="lt-note" role="status">{note}</p>}
           <div className="lt-seg" role="tablist" aria-label="Your loan">
             {tabs.map(t => <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} className={tab === t.id ? "on" : ""} onClick={() => setTab(t.id)}>
               {t.label}{t.count ? <em>{t.count}</em> : null}</button>)}
           </div>
-          {tab === "send" && (open.length ? <ul className="lt-list">
+          {!closed && tab === "send" && (open.length ? <ul className="lt-list">
               {open.map(r => <RequestRow key={r.request_id} loan={loan} req={r} docs={docs} open={r.request_id === shownCurrent}
                 place={places[Math.min(open.filter(o => o.request_id !== shownCurrent).indexOf(r), 1)] ?? "Later"} onOpen={() => setCurrent(r.request_id)} onDone={onDone} />)}
             </ul> : <p className="lt-empty">Nothing to send right now. When your loan team asks for a document, it shows up here.</p>)}
@@ -212,7 +255,7 @@ function TeamPanel({ loan, docs, note, onDone, onClose }: { loan: TeamLoan; docs
               {sent.map(r => <li key={r.request_id}><span>{r.title}</span>{r.status === "accepted" ? <em className="lt-chip ok">Accepted</em> : <em className="lt-chip info">Waiting for review</em>}</li>)}
             </ul> : <p className="lt-empty">Nothing sent yet. What you send shows up here with its review status.</p>)}
           {tab === "talk" && <div className="lt-talk"><LoanMessages app={loan.app} loan={loan.loan_id} /></div>}
-          {tab !== "talk" && <button type="button" className="lt-comp" onClick={() => setTab("talk")}>
+          {!unavailable && !["Withdrawn", "Expired"].includes(loan.stage) && tab !== "talk" && <button type="button" className="lt-comp" onClick={() => setTab("talk")}>
             <span>Write to your loan team</span>
             <span className="lt-send" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12h14M13 6l6 6-6 6" /></svg></span>
           </button>}
@@ -221,11 +264,51 @@ function TeamPanel({ loan, docs, note, onDone, onClose }: { loan: TeamLoan; docs
     </div>, document.querySelector(".app") ?? document.body);   // inside .app so the app's button styles apply
 }
 
+function WithdrawalAction({ loan, onRefresh }: { loan: TeamLoan; onRefresh: () => void }) {
+  const [confirm, setConfirm] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [sent, setSent] = useState(false);
+  const requestId = useRef<string | null>(null);
+  useEffect(() => { setSent(false); }, [loan.withdrawal_status, loan.stage]);
+
+  async function request() {
+    setBusy(true);
+    setError("");
+    try {
+      requestId.current ??= crypto.randomUUID();
+      const result = await api.requestWithdrawal(loan.app, loan.loan_id, requestId.current);
+      setSent(result.status === "pending");
+      setConfirm(false);
+      requestId.current = null;
+      onRefresh();
+    } catch (e) { setError(errorText(e)); }
+    finally { setBusy(false); }
+  }
+
+  if (loan.stage === "Withdrawn") return <p className="lt-note" role="status">This application was withdrawn by your lender. Your Vault files are still available.</p>;
+  if (loan.stage === "Expired") return <p className="lt-note" role="status">The 90-day window for this application ended. Contact your loan officer to continue. Your Vault files are still available.</p>;
+  if (sent || loan.withdrawal_status === "pending") return <p className="lt-note" role="status">Withdrawal requested. Your lender will review it.</p>;
+  if (loan.lender_status && loan.lender_status !== "active") return null;
+  return <section aria-label="Application withdrawal">
+    {loan.withdrawal_status === "declined" && <p>Contact your loan officer about your previous withdrawal request.</p>}
+    {confirm ? <>
+      <p>Ask {loan.lender} to withdraw this application ({hd(loan.loan_id)})? Your lender will review the request. Your Vault files will remain available.</p>
+      <div className="lt-actions"><button type="button" className="btn sec" disabled={busy} onClick={() => { setConfirm(false); setError(""); }}>Cancel</button>
+        <button type="button" className="btn" disabled={busy} onClick={() => void request()}>{busy ? "Sending…" : "Confirm withdrawal request"}</button></div>
+      {error && <p role="alert" className="lt-error">{error}</p>}
+    </> : <button className="btn sec" type="button" onClick={() => setConfirm(true)}>Request withdrawal</button>}
+  </section>;
+}
+
 /** The chip in the Vault header. Lime when the lender needs something, quiet otherwise. */
 function TeamChip({ loan, onOpen }: { loan: TeamLoan; onOpen: () => void }) {
-  const closed = CLOSED.includes(loan.stage);
+  const unavailable = lenderUnavailable(loan);
+  const closed = unavailable || CLOSED.includes(loan.stage);
   const open = loan.requests.filter(isOpen).length;
-  const label = closed ? `${loan.lender} · ${loan.stage}` : open ? `${loan.lender} needs ${open === 1 ? "a document" : "documents"}` : `${loan.lender} · your loan team`;
+  const label = loan.stage === "Withdrawn" ? `${loan.lender} · Withdrawn` : loan.withdrawal_status === "pending"
+    ? `${loan.lender} · Withdrawal requested` : unavailable ? `${loan.lender} · Read only` : closed ? `${loan.lender} · ${loan.stage}`
+    : open ? `${loan.lender} needs ${open === 1 ? "a document" : "documents"}` : `${loan.lender} · your loan team`;
   return (
     <button type="button" className={`lt-need${open && !closed ? "" : " quiet"}`} onClick={onOpen} aria-haspopup="dialog">
       <span>{label}</span>{open > 0 && !closed && <em aria-label={`${open} to send`}>{open}</em>}
@@ -237,18 +320,22 @@ function TeamChip({ loan, onOpen }: { loan: TeamLoan; onOpen: () => void }) {
 export function LoanTeam({ applications, documents, onChanged }: {
   applications: ApplicationListItem[]; documents: DocumentSummary[]; onChanged: () => void;
 }) {
-  const { loans, error, load } = useTeamLoans(applications);
   const [openId, setOpenId] = useState("");
+  const { loans, error, load } = useTeamLoans(applications, Boolean(openId));
   const [note, setNote] = useState("");
   const chips = useRef<Record<string, HTMLDivElement | null>>({});
-  if (!loans?.length) return error ? <p className="lt-error" role="alert">{error}</p> : null;
   const current = loans.find(l => l.loan_id === openId);
+  if (!loans.length && !error) return null;
   const done = (text: string) => { setNote(text); void load(); onChanged(); };
   const shut = () => { const id = openId; setOpenId(""); setNote(""); chips.current[id]?.querySelector("button")?.focus(); };
   return (
     <div className="lt-chips">
-      {loans.map(l => <div key={l.loan_id} ref={el => { chips.current[l.loan_id] = el; }}><TeamChip loan={l} onOpen={() => setOpenId(l.loan_id)} /></div>)}
-      {current && <TeamPanel loan={current} docs={documents} note={note} onDone={done} onClose={shut} />}
+      {error && !current && <p className="lt-error" role="alert">Couldn’t refresh your loan team. {error} <button type="button" className="btn sec" onClick={() => void load()}>Retry</button></p>}
+      {loans.map(loan => <div className="lt-application-actions" key={loan.loan_id} ref={el => { chips.current[loan.loan_id] = el; }}>
+        <TeamChip loan={loan} onOpen={() => setOpenId(loan.loan_id)} />
+        <WithdrawalAction loan={loan} onRefresh={() => { void load(); onChanged(); }} />
+      </div>)}
+      {current && <TeamPanel key={current.loan_id} loan={current} docs={documents} note={note} error={error} onRetry={() => void load()} onDone={done} onClose={shut} />}
     </div>
   );
 }

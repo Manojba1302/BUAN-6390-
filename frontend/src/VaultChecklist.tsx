@@ -8,7 +8,7 @@ import { FOLDER_ICON, Icon } from "./icons";
 import { useToast } from "./ui";
 import { LOAN_KINDS, LOAN_TYPES, purposeName, reference, STORED_KINDS, vault, type ChecklistRow } from "./vault";
 import type { ApplicationListItem, DocumentSummary, VaultFolder } from "./types";
-import { useClosedApps } from "./LoanTeam";
+import { useApplicationLoanStatus } from "./LoanTeam";
 
 export const BUSY = ["uploaded", "queued", "processing"];
 const TONE: Record<string, string> = {
@@ -47,7 +47,7 @@ const ART = (
 /* ------------------------------------------------------------ welcome block */
 interface WelcomeProps {
   firstName?: string; applications: ApplicationListItem[]; lists: Record<string, ChecklistRow[]>;
-  onContinue: (app: ApplicationListItem) => void; onDeleted: () => void;
+  onContinue: (app: ApplicationListItem) => void;
 }
 
 function greeting() {
@@ -56,8 +56,7 @@ function greeting() {
 }
 
 /** The top of the vault: a greeting and one small pill per application. Applications start from a lender's invitation. */
-export function Welcome({ firstName, applications, lists, onContinue, onDeleted, team }: WelcomeProps & { team?: ReactNode }) {
-  const [deleting, setDeleting] = useState<ApplicationListItem | null>(null);
+export function Welcome({ firstName, applications, lists, onContinue, team }: WelcomeProps & { team?: ReactNode }) {
   return (
     <section className="vs-welcome" aria-labelledby="vs-hello">
       <div className="vs-welcome-copy">
@@ -69,64 +68,35 @@ export function Welcome({ firstName, applications, lists, onContinue, onDeleted,
         {applications.length > 0 && <div className="vs-apps">
           <h2 id="vs-apps-title">Your applications</h2>
           <ul className="vs-pills" aria-labelledby="vs-apps-title">
-            {applications.map(a => <AppPill key={a.application_id} app={a} rows={lists[a.application_id]} onContinue={onContinue} onDelete={() => setDeleting(a)} />)}
+            {applications.map(a => <AppPill key={a.application_id} app={a} rows={lists[a.application_id]} onContinue={onContinue} />)}
           </ul>
           {team}
         </div>}
       </div>
       {ART}
-      {deleting && <DeleteDraft app={deleting} onClose={() => setDeleting(null)} onDeleted={onDeleted} />}
     </section>
   );
 }
 
-function AppPill({ app, rows, onContinue, onDelete }: { app: ApplicationListItem; rows?: ChecklistRow[]; onContinue: (a: ApplicationListItem) => void; onDelete: () => void }) {
+function AppPill({ app, rows, onContinue }: { app: ApplicationListItem; rows?: ChecklistRow[]; onContinue: (a: ApplicationListItem) => void }) {
   const total = rows?.length ?? 5;
   const ready = rows ? rows.filter(r => r.have >= r.need).length : 0;
   const draft = app.status === "draft";
-  const closed = useClosedApps().includes(app.application_id);   // a closed lender loan keeps its application
+  const loanStatus = useApplicationLoanStatus(app.application_id);
+  const withdrawn = loanStatus === "withdrawn";
+  const archived = withdrawn || loanStatus === "expired";
+  const label = withdrawn ? "Withdrawn" : loanStatus === "expired" ? "Expired" : loanStatus === "withdrawal-pending" ? "Withdrawal requested" : draft ? `${ready} of ${total}` : "Sent";
   return (
     <li className="vs-pill-wrap">
-      <button type="button" className="vs-pill" onClick={() => onContinue(app)} title={reference(app.application_id)}
-              aria-label={`${draft ? "Continue" : "Open"} ${purposeName(app.purpose)} ${reference(app.application_id)}, ${ready} of ${total} documents${draft ? "" : ", submitted"}`}>
+      <button type="button" className="vs-pill" onClick={() => onContinue(app)} title={reference(app.application_id)} disabled={archived && draft}
+              aria-label={`${draft && !archived ? "Continue" : "Open"} ${purposeName(app.purpose)} ${reference(app.application_id)}, ${label}`}>
         <span className="vs-pill-ic"><Icon name={draft ? "home" : "check"} /></span>
         <b>{purposeName(app.purpose)}</b>
         <span className="vs-dots" aria-hidden="true">{Array.from({ length: total }, (_, k) => <i key={k} className={k < ready ? "on" : ""} />)}</span>
-        <small>{draft ? `${ready} of ${total}` : "Sent"}</small>
+        <small>{label}</small>
         <Icon name="chevron" />
       </button>
-      {draft && !closed && <button type="button" className="vs-pill-x" onClick={onDelete} aria-label={`Delete draft ${purposeName(app.purpose)} ${reference(app.application_id)}`} title="Delete draft"><Icon name="trash" /></button>}
     </li>
-  );
-}
-
-/** A draft no lender has seen can go completely. Its documents stay in the vault. */
-function DeleteDraft({ app, onClose, onDeleted }: { app: ApplicationListItem; onClose: () => void; onDeleted: () => void }) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  const [busy, setBusy] = useState(false);
-  const toast = useToast();
-  const name = `${purposeName(app.purpose)} ${reference(app.application_id)}`;
-  useEffect(() => { dialog.current?.showModal(); }, []);
-  async function remove() {
-    setBusy(true);
-    try { await vault.deleteApplication(app.application_id); toast(`${name} deleted. Your documents are still in your vault.`, "ok"); onClose(); onDeleted(); }
-    catch (e) { toast(e instanceof ApiError ? e.message : "Could not delete this application."); setBusy(false); }
-  }
-  return (
-    <dialog ref={dialog} className="vh-dialog vh-small" aria-labelledby="vk-del-title" onCancel={e => { e.preventDefault(); if (!busy) onClose(); }}>
-      <div className="vh-dialog-head">
-        <div><p className="eyebrow">Delete draft</p><h2 id="vk-del-title">Delete {name}?</h2></div>
-        <button type="button" className="xbtn" onClick={onClose} disabled={busy} aria-label="Close"><Icon name="x" /></button>
-      </div>
-      <ul className="vh-replace-facts">
-        <li>Your answers, progress and chat for this application are deleted. This cannot be undone.</li>
-        <li>Your documents stay in your vault, and in any other application they are in.</li>
-      </ul>
-      <div className="vh-dialog-foot">
-        <button type="button" className="btn sec" onClick={onClose} disabled={busy}>Keep it</button>
-        <button type="button" className="btn danger" onClick={() => void remove()} disabled={busy}><Icon name="trash" />{busy ? "Deleting…" : "Delete draft"}</button>
-      </div>
-    </dialog>
   );
 }
 

@@ -70,7 +70,7 @@ export function VaultHome(props: Props) {
   return (
     <div className="vh vs">
       <Welcome firstName={props.firstName} applications={applications} lists={lists}
-               onContinue={props.onContinue} onDeleted={onChanged} team={props.team} />
+               onContinue={props.onContinue} team={props.team} />
       <div className="vs-work">
         <FolderNav folders={folders} documents={documents} selected={folder} onSelect={pick} onOpen={onOpen}
                    onAdd={(value, f) => setDialog({ kind: "upload", value, folder: f })} onAddFolder={() => setAddingFolder(true)} onDeleteFolder={name => void deleteFolder(name)} />

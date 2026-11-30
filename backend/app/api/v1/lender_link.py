@@ -1,6 +1,7 @@
 """Borrower-confirmed application sharing with the lender service."""
 import os
 import secrets
+from typing import Annotated
 from urllib.parse import quote
 from uuid import UUID
 
@@ -8,7 +9,7 @@ import httpx
 from fastapi import APIRouter, Depends, Header, HTTPException, Response
 from pydantic import BaseModel, Field
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy import select
+from sqlalchemy import select, tuple_
 from sqlalchemy.orm import Session
 
 from app.api.v1.applications import _owned, _account_defaults
@@ -108,7 +109,33 @@ def linked_lenders(customer_id: UUID, app: UUID) -> list:
 @router.get("/applications/{app}/lenders")
 def lenders(app: UUID,customer: Customer=Depends(current_customer),db: Session=Depends(get_db)):
     _owned(db,app,customer)
-    return lender_request("GET",f"/internal/destinations/{customer.customer_id}/{app}")
+    return lender_request("GET", f"/internal/destinations/{customer.customer_id}/{app}")
+
+
+class ApplicationIdentity(BaseModel):
+    application_id: UUID
+    customer_id: UUID
+
+
+@router.post("/internal/draft-applications", dependencies=[Depends(trusted)])
+def draft_applications(apps: Annotated[list[ApplicationIdentity], Field(max_length=200)], db: Session = Depends(get_db)):
+    pairs = [(row.application_id, row.customer_id) for row in apps]
+    ids = db.scalars(select(Application.application_id).where(Application.status == "draft",
+                    tuple_(Application.application_id, Application.customer_id).in_(pairs)))
+    return {"drafts": list(ids)}
+
+
+class WithdrawalRequest(BaseModel):
+    request_id: UUID
+    model_config = {"extra": "forbid"}
+
+
+@router.post("/applications/{app}/lenders/{loan}/withdrawal-requests")
+def request_withdrawal(app: UUID, loan: UUID, body: WithdrawalRequest,
+                       customer: Customer=Depends(current_customer), db: Session=Depends(get_db)):
+    _owned(db, app, customer)
+    return lender_request("POST", f"/internal/withdrawal-requests/{customer.customer_id}/{app}/{loan}",
+                          json=body.model_dump(mode="json"))
 
 
 @router.post("/applications/{app}/lenders/{loan}/documents/{file_id}")

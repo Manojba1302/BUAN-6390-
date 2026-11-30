@@ -15,6 +15,7 @@ from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from uuid import UUID
 
+import pay_evidence
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -130,7 +131,12 @@ def _apply_direct(db: Session, file: File, values: dict[str, Extraction]) -> tup
 
 
 def _value(row: Extraction) -> str:
-    return row.corrected_value or row.value_normalized or row.value_raw or ""
+    if row.field_name == "position" and row.corrected_value is not None:
+        return row.corrected_value
+    value = row.corrected_value or row.value_normalized or row.value_raw or ""
+    if row.field_name == "position" and not pay_evidence.title_matches_quote(value, row.evidence_quote):
+        return ""
+    return value
 
 
 def _get(values: dict[str, Extraction], name: str) -> str | None:
@@ -190,8 +196,9 @@ def _apply_employment(db: Session, file: File, values: dict[str, Extraction]) ->
         return  # Documents propose jobs; only the customer adds an employment record.
     if row.source_file_id is None:
         return  # Preserve customer-confirmed employment.
-    if "position" in values and not row.position:
-        row.position = _value(values["position"])
+    position = _get(values, "position")
+    if position and not row.position:
+        row.position = position
     _apply_pay(row, file, values)
 
 

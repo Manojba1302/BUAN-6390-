@@ -35,6 +35,15 @@ class PayEvidenceTests(unittest.TestCase):
         result = pay_evidence.recover("paystub", [{"text": "Pay Rate: $617.50 Semimonthly"}], {"pay_rate": {}})
         self.assertNotIn("pay_rate", result)
 
+    def test_employee_name_is_not_a_job_title(self):
+        from worker.pipeline import _recover_evidence
+        page = {"text": "Employee: QA Borrower\nEmployer: QA Payroll", "method": "native_text"}
+        guess = {"position": {"value": "QA Borrower"}}
+        self.assertNotIn("position", _recover_evidence("paystub", [page], guess))
+        page["text"] += "\nPosition: Customer Support Specialist"
+        result = _recover_evidence("paystub", [page], guess)
+        self.assertEqual(result["position"]["value"], "Customer Support Specialist")
+
     def test_empty_title_does_not_capture_next_field_label(self):
         for text in ("Job Title: Pay Rate:", "Job Title:\nPay Rate:"):
             self.assertNotIn("position", pay_evidence.recover("paystub", [{"text": text}], {}))

@@ -9,7 +9,7 @@ import uuid
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
-from sqlalchemy import delete, text, update
+from sqlalchemy import delete
 
 from app.api.v1 import documents
 from app.core.security import current_customer
@@ -82,26 +82,15 @@ class VaultChecklistTests(unittest.TestCase):
         listed = self.client.get("/api/v1/applications").json()
         self.assertEqual(listed[0]["purpose"], "Purchase")
 
-    def test_a_draft_is_deleted_and_its_documents_stay(self):
+    def test_borrower_cannot_permanently_delete_even_a_draft(self):
         kept = self._file("w2", "w2-2025.pdf")
-        second = Application(customer_id=self.customer.customer_id, status="draft")
-        self.db.add(second); self.db.commit()
-        shared = self._file("drivers_license", "license.jpg")
-        attachments.attach(self.db, shared, second.application_id); self.db.commit()
-        self.db.execute(text("SET LOCAL homeflow.keep_links = 'on'"))      # it points at the one being deleted
-        self.db.execute(update(File).where(File.file_id == shared.file_id).values(application_id=self.app.application_id)
-                        .execution_options(synchronize_session=False))
-        self.db.commit()
-        gone, kept_id, shared_id, other = self.app.application_id, kept.file_id, shared.file_id, second.application_id
-        reply = self.client.delete(f"/api/v1/applications/{gone}")
-        self.assertEqual(reply.status_code, 204)
+        application_id, file_id = self.app.application_id, kept.file_id
+        reply = self.client.delete(f"/api/v1/applications/{application_id}")
+        self.assertEqual(reply.status_code, 409)
+        self.assertIn("Request withdrawal", reply.json()["detail"])
         self.db.expire_all()
-        self.assertIsNone(self.db.get(Application, gone))
-        self.assertIsNotNone(self.db.get(File, kept_id))
-        self.assertIsNone(self.db.get(File, kept_id).application_id)
-        self.assertEqual(self.db.get(File, shared_id).application_id, other)
-        self.assertEqual([a["application_id"] for a in self.client.get("/api/v1/applications").json()], [str(other)])
-        self.assertEqual([d["file_id"] for d in self.client.get(f"/api/v1/documents?application_id={other}").json()], [str(shared_id)])
+        self.assertIsNotNone(self.db.get(Application, application_id))
+        self.assertEqual(self.db.get(File, file_id).application_id, application_id)
 
     def test_a_sent_application_is_not_deleted(self):
         self.app.status = "submitted"; self.db.commit()
@@ -113,7 +102,7 @@ class VaultChecklistTests(unittest.TestCase):
         with patch("app.api.v1.lender_link.linked_lenders", return_value=[{"loan_id": str(uuid.uuid4()), "lender": "Lone Star Lending"}]):
             reply = self.client.delete(f"/api/v1/applications/{self.app.application_id}")
         self.assertEqual(reply.status_code, 409)
-        self.assertIn("Lone Star Lending", reply.json()["detail"])
+        self.assertIn("Request withdrawal", reply.json()["detail"])
         self.assertIsNotNone(self.db.get(Application, self.app.application_id))
 
     def test_applications_only_start_from_a_lender_invitation(self):

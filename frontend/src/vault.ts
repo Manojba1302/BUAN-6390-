@@ -69,7 +69,6 @@ export const vault = {
     return call<VaultUpload>("/documents", { method: "POST", body: form });
   },
   /** A draft can be deleted outright; its documents stay in the vault. A sent application cannot. */
-  deleteApplication: (applicationId: string) => call<void>(`/applications/${applicationId}`, { method: "DELETE" }),
   /** What one application still needs, document by document. */
   checklist: (applicationId: string) => call<ChecklistRow[]>(`/applications/${applicationId}/checklist`),
   /** Add a document already in the vault to an application. Its details are read from the text kept at upload. */

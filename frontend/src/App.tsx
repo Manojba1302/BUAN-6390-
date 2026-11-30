@@ -12,7 +12,7 @@ import { validate } from "./format";
 import { Icon } from "./icons";
 import { FormStep, type Provenance } from "./Steps";
 import { FootNav, Rail, StepHero, useToast } from "./ui";
-import { LoanTeam } from "./LoanTeam";
+import { LoanTeam, useApplicationLoanStatus } from "./LoanTeam";
 import { LenderInvitation } from "./LenderInvitation";
 import { VaultHome } from "./VaultHome";
 import type {
@@ -51,6 +51,10 @@ export function App() {
   const [user, setUser] = useState<CustomerProfile | null>(null);
   const [authChecked, setAuthChecked] = useState(false);
   const email = user?.email || "";
+  const resumeApplication = applications.find(application => application.application_id === appId)
+    ?? (applications.length === 1 ? applications[0] : undefined);
+  const resumeStatus = useApplicationLoanStatus(resumeApplication?.application_id ?? "");
+  const canResume = resumeApplication?.status === "draft" && resumeStatus !== "withdrawn" && resumeStatus !== "expired";
   useEffect(() => {
     const expired = () => { setUser(null); setAppId(null); setDictionary(null); setValues({}); setDocuments([]); setNameSuggestions([]); setAddressSuggestions([]); setEmploymentSuggestions([]); setProvenance({}); setDeclarations({}); setRows({employment:[],asset:[],liability:[]}); setCustomerId(null); setProgress(null); setVaultDocuments([]); setApplications([]); setVaultOpen(true); dirty.current = false; setUnsaved(false); };
     window.addEventListener("homeflow:session-expired", expired);
@@ -117,6 +121,7 @@ export function App() {
     if (!dirty.current) applyState(state, docs);
     setProgress(prog);
     setDocuments(docs);setVaultDocuments(vaultDocs);
+    return state;
   }, []);
 
   function applyState(state: ApplicationState, sourceDocs: DocumentSummary[] = documents) {
@@ -144,12 +149,18 @@ export function App() {
   }, []);
 
   /** Open an application from the vault. Nothing from the previous one carries over. */
-  async function openApplication(id: string, at = 0) {
+  async function openApplication(id: string) {
+    if (id === appId) {
+      setVaultOpen(false);
+      window.scrollTo({ top: 0 });
+      return;
+    }
+    if (dirty.current && !(await save())) return;
     dirty.current = false; setUnsaved(false); setErrors({}); setSaveError(""); setJustSaved(false);
     setChatOpen(false); setChatStarted(false); setChatUnread(false); setSubmitted(null);
     try {
-      await load(id);
-      setAppId(id); setStep(Math.min(Math.max(0, at), (dictionary?.steps.length ?? 1) - 1)); setVaultOpen(false);
+      const state = await load(id);
+      setAppId(id); setStep(Math.min(Math.max(0, state.current_step), (dictionary?.steps.length ?? 1) - 1)); setVaultOpen(false);
       window.scrollTo({ top: 0 });
     } catch (err) {
       toast(err instanceof ApiError ? err.message : "We could not open this application.");
@@ -330,7 +341,7 @@ export function App() {
           </div>
           <div className="spacer" />
           {inApplication ? <button className="ghost" onClick={() => void showVault()}><Icon name="folder" /><span>My vault</span></button>
-            : appId && applications.some(a => a.application_id === appId && a.status === "draft") && <button className="ghost" onClick={() => void openApplication(appId, step)}><Icon name="home" /><span>Back to application</span></button>}
+            : canResume && resumeApplication && <button className="ghost" onClick={() => void openApplication(resumeApplication.application_id)}><Icon name="home" /><span>Back to application</span></button>}
           <details className="header-menu" ref={notificationMenu} onToggle={e => { if (e.currentTarget.open && profileMenu.current) profileMenu.current.open = false; }}>
             <summary aria-label="Notifications"><Icon name="bell" /></summary>
             <section className="header-popover" aria-label="Application notifications">
@@ -380,21 +391,25 @@ export function App() {
       <div className={`body ${inApplication ? "" : "vault-body"}`}>
         {inApplication && <Rail dictionary={dictionary} progress={progress} step={step} onGo={goTo} />}
         <main className="main" ref={main} tabIndex={-1}>
-          <LenderInvitation onAccepted={id=>{void refreshVault();void openApplication(id,0);}} />
+          <LenderInvitation onAccepted={id => { toast("Application opened.", "ok"); void refreshVault().catch(() => {}); void openApplication(id); }} />
           {!inApplication || !appId || !stepSpec ? (
             <VaultHome firstName={user.first_name || undefined} documents={vaultDocuments} applications={applications}
                        onOpen={setOpenDoc} onChanged={() => void refreshVault().catch(() => {})}
-                       onContinue={a => void openApplication(a.application_id, a.current_step ?? 0)}
+                       onContinue={a => void openApplication(a.application_id)}
                        team={<LoanTeam applications={applications} documents={vaultDocuments} onChanged={() => void refreshVault().catch(() => {})} />} />
           ) : <>
-          <p className="application-title">My Loan Application · {`HF-${appId.replaceAll("-", "").slice(0, 8).toUpperCase()}`}</p>
+          <section className="hf-application-toolbar" aria-label="Application actions">
+            <p>Loan application · {`HF-${appId.replaceAll("-", "").slice(0, 8).toUpperCase()}`}</p>
+            <LoanTeam key={appId} applications={applications.filter(a => a.application_id === appId)} documents={vaultDocuments}
+                      onChanged={() => { void load(appId).catch(() => {}); void refreshVault().catch(() => {}); }} />
+          </section>
           {stepSpec.id === "documents" ? (
             <>{progress?.status === "submitted" ? <section className="card"><h2>Submitted documents</h2>
               {documents.map(doc => <p key={doc.file_id}><a href={doc.submitted_copy ? api.submittedContentUrl(appId, doc.file_id) : api.contentUrl(doc.file_id)}>{doc.original_name}</a></p>)}
               {!documents.length && <p>No documents attached.</p>}
             </section> : <DocumentsStep applicationId={appId} checklist={checklist.map(c => ["Self-employed", "Retired", "Not currently employed", "Other"].includes(values.employmentStatus) && ["w2", "paystub"].includes(c.document_tag) ? { ...c, required_count: 0, guidance: "Optional for your current employment situation. You can still upload this document if it applies to you." } : c)} documents={documents} vaultDocuments={vaultDocuments}
                            header={<StepHero dictionary={dictionary} step={step} title="Your documents" lede={DOCUMENTS_LEDE} />}
-                           onUploaded={() => void load(appId)} onOpenDoc={setOpenDoc} />}<LoanTeam key={appId} applications={applications.filter(a => a.application_id === appId)} documents={vaultDocuments} onChanged={() => { void load(appId); void refreshVault().catch(() => {}); }} /></>
+                           onUploaded={() => void load(appId)} onOpenDoc={setOpenDoc} />}</>
           ) : (
             <FormStep dictionary={dictionary} step={stepSpec} values={values} errors={errors}
                       provenance={provenance} declarations={declarations} rows={rows}

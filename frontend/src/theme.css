@@ -1060,3 +1060,23 @@ html body .app .vs-work .lt-need.quiet, html body .app main > .lt-chips .lt-need
 .lt-empty { margin: 0; padding: 14px 16px; border-radius: 16px; background: var(--hf-ground); color: var(--hf-text); font-size: 14px; }
 .lt-note { margin: 0; padding: 12px 16px; border-radius: 16px; background: var(--hf-mint); color: var(--hf-brand-strong); font-weight: 600; font-size: 14px; }
 .lt-error { margin: 0; color: var(--hf-danger); font-size: 13px; }
+
+html body .app .hf-application-toolbar {
+  margin-bottom: 20px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--hf-line);
+}
+html body .app .hf-application-toolbar > p {
+  margin: 0;
+  color: var(--hf-ink);
+  font-weight: 650;
+}
+html body .app .lt-application-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+html body .app .lt-application-actions section {
+  min-width: 0;
+}

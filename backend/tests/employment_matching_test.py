@@ -4,7 +4,7 @@ from pathlib import Path
 import unittest
 from decimal import Decimal
 from sqlalchemy import select
-from app.db.models import Employment, DocumentMarkdown
+from app.db.models import Employment, DocumentMarkdown, Extraction
 from app.services import prefill
 from tests import postgres_test
 
@@ -75,6 +75,14 @@ class EmploymentMatchingTests(unittest.TestCase):
             self.assertEqual(candidate["base"], "1235.00")
             self.assertEqual(candidate["position"], "Student Assistant")
             self.assertEqual(candidate["gross_pay"], "961.88")
+
+    def test_legacy_employee_name_is_not_suggested_as_the_job_title(self):
+        file = self._file("paystub", employee_name="QA Borrower", employer_name="Example Payroll", position="QA Borrower")
+        row = self.db.scalar(select(Extraction).where(Extraction.file_id == file.file_id, Extraction.field_name == "position"))
+        row.evidence_quote = "Employee: QA Borrower"
+        self.db.commit()
+        state = self.client.get(f"/api/v1/applications/{self.app_row.application_id}").json()
+        self.assertEqual(state["employment_suggestions"][0]["position"], "")
 
     def test_invalid_income_does_not_partially_save_application_fields(self):
         route = f"/api/v1/applications/{self.app_row.application_id}"
