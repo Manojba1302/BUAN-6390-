@@ -26,6 +26,7 @@ from worker.config import config
 log = logging.getLogger(__name__)
 
 MIN_OCR_CHARS = 80
+STRONG_OCR_CONFIDENCE = 90
 # Pages identified and read per file. Enough to notice several documents in one file without
 # sending a 100-page deed through the model page by page (up to 2 minutes a page).
 MAX_PAGES = 20
@@ -38,7 +39,7 @@ def read(body: bytes, content_type: str | None, name: str) -> dict:
     for page in document["pages"]:
         if page["method"] == "vision" and page["image"] is not None:
             text, confidence = _ocr(page.get("ocr_image") or page["image"])   # OCR reads a high-resolution copy
-            if len(text.strip()) >= MIN_OCR_CHARS:
+            if len(text.strip()) >= MIN_OCR_CHARS or confidence >= STRONG_OCR_CONFIDENCE and _card_number(text):
                 page["text"] = text
                 page["method"] = "ocr"
                 page["ocr_confidence"] = confidence
@@ -87,10 +88,11 @@ def classify(document: dict, selected_type: str) -> dict:
 
     distinct = {t for t in per_page if t != doc_types.UNKNOWN}
     mixed = len(distinct) > 1
-    detected = per_page[0] if not mixed else doc_types.UNKNOWN
+    detected = next(iter(distinct)) if len(distinct) == 1 else doc_types.UNKNOWN
     result = _result(selected_type, detected, readable, evidence, mixed)
-    if all(p.get("method") == "native_text" and doc_types.regex_vote(p.get("text", "")) for p in document["pages"][:MAX_PAGES]):
-        result["model"] = "native_text_rules"
+    checked = document["pages"][:MAX_PAGES]
+    if all(_printed_classification(p, p.get("text") or "") for p in checked):
+        result["model"] = "ocr_text_rules" if any(p.get("method") == "ocr" for p in checked) else "native_text_rules"
     return result
 
 
@@ -101,19 +103,31 @@ def _classify_pages(pages: list[dict]) -> tuple[list[str], list[str], bool]:
     readable = False
     for index, page in enumerate(pages):
         text = page.get("text") or ""
-        if len(text.strip()) >= MIN_OCR_CHARS:
+        if len(text.strip()) >= MIN_OCR_CHARS or _trusted_card_number(page, text):
             readable = True
         model_type, found = _page_classification(page, text, per_page)
-        per_page.append(doc_types.reconcile(model_type, doc_types.regex_vote(text)))
-        if index == 0:
+        detected = doc_types.reconcile(model_type, doc_types.regex_vote(text))
+        if index == 0 or (detected != doc_types.UNKNOWN and all(t == doc_types.UNKNOWN for t in per_page)):
             evidence = found
+        per_page.append(detected)
     return per_page, evidence, readable
 
 
+def _printed_classification(page: dict, text: str) -> tuple[str, list[str]] | None:
+    vote = doc_types.regex_vote(text)
+    if vote and page.get("method") == "native_text":
+        return vote, ["Document type identified from printed text signals"]
+    if vote == "drivers_license" and _clear_license_scan(page, text):
+        return vote, ["Driver license title, birth date and expiration date labels"]
+    if vote == "ssn_card" and _trusted_card_number(page, text):
+        return vote, ["Social Security title and a standalone card number"]
+    return None
+
+
 def _ask_model(page: dict, text: str) -> tuple[str, list[str]]:
-    native = doc_types.regex_vote(text) if page.get("method") == "native_text" else None
-    if native:
-        return native, ["Document type identified from printed text signals"]
+    printed = _printed_classification(page, text)
+    if printed:
+        return printed
     prompt = doc_types.classification_prompt()
     images = [page["image"]] if page.get("image") else None
     if text.strip():
@@ -130,6 +144,28 @@ def _ask_model(page: dict, text: str) -> tuple[str, list[str]]:
     if detected not in doc_types.type_ids():
         detected = doc_types.UNKNOWN
     return detected, [str(e) for e in (answer.get("evidence") or [])][:4]
+
+
+def _clear_license_scan(page: dict, text: str) -> bool:
+    """Require multiple card labels before skipping the separate vision classification call."""
+    return (page.get("method") == "ocr" and (page.get("ocr_confidence") or 0) >= STRONG_OCR_CONFIDENCE
+            and all(re.search(label, text, re.I) for label in
+                    (r"\bdriver'?s?\s+licen[sc]e\b", r"\bDOB\s*:?\s*\d", r"\bEXP\s*:?\s*\d")))
+
+
+def _card_number(text: str) -> str | None:
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    if not lines or lines[0].casefold() != "social security":
+        return None
+    numbers = {line for line in lines[1:] if re.fullmatch(r"[0-9]{3}-[0-9]{2}-[0-9]{4}", line)}
+    return next(iter(numbers)) if len(numbers) == 1 else None
+
+
+def _trusted_card_number(page: dict, text: str) -> str | None:
+    if page.get("method") == "native_text" or (page.get("method") == "ocr" and
+            (page.get("ocr_confidence") or 0) >= STRONG_OCR_CONFIDENCE):
+        return _card_number(text)
+    return None
 
 
 def _result(selected: str, detected: str, readable: bool,
@@ -171,11 +207,15 @@ def _read_page(out, prompt, page, index, spec) -> bool:
     A text-only answer is grounded against the OCR text, so every value carries a quote,
     and the slower vision call is skipped when the text was enough.
     """
-    text_first = page.get("method") == "ocr" and page.get("image") is not None and len((page.get("text") or "").strip()) >= OCR_FIRST_CHARS
+    text = page.get("text") or ""
+    card_number = _trusted_card_number(page, text) if spec.get("id") == "ssn_card" else None
+    text_first = page.get("method") == "ocr" and page.get("image") is not None and (len(text.strip()) >= OCR_FIRST_CHARS or bool(card_number))
     answer = _extract_page(prompt, page, index, spec, use_image=not text_first)
     read = answer is not None
     if read:
         _collect_fields(out, answer, spec, page, index, vision=not text_first and bool(page.get("image")))
+    if card_number and "ssn" not in out:
+        out["ssn"] = _field_entry("ssn", card_number, {"quote": card_number}, page, index, vision=False)
     if text_first:
         _drop_unconfirmed_license(out, spec, page)
     if text_first and not _enough_fields(spec, out):
@@ -208,7 +248,7 @@ def _recover_evidence(document_tag, source_pages, out):
         for key in pay_evidence.AMOUNT_LABELS:
             out.pop(key,None)
     if document_tag == "paystub":
-        for key in ("pay_rate", "pay_rate_basis", "pay_date"):
+        for key in ("pay_rate", "pay_rate_basis", "pay_date", "position"):
             out.pop(key, None)
         out.update(pay_evidence.printed_terms(numbered))
     _drop_unlabelled_name_parts(source_pages, out)

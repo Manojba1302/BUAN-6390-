@@ -71,8 +71,25 @@ def _trusted(page):
     return page.get("method") == "native_text" or (page.get("method") == "ocr" and page.get("ocr_confidence", 0) >= MIN_OCR_CONFIDENCE)
 
 
+def _reconcile_license_dates(result, pages):
+    labels = LABELS["drivers_license"]
+    printed_dates = {field: _printed(label, pattern, pages) for field, (label, pattern) in labels.items()}
+    for field, printed in printed_dates.items():
+        value = comparable(result.get(field, {}).get("value"))
+        if not value or value in printed:
+            continue
+        if any(value in dates for other, dates in printed_dates.items() if other != field):
+            trusted = [entry for entry in printed.values() if _trusted(entry[2])]
+            if len(printed) == 1 and trusted:
+                result[field] = _entry(trusted[0])
+            else:
+                result.pop(field, None)
+
+
 def verify(tag, pages, out):
     result = dict(out)
+    if tag == "drivers_license":
+        _reconcile_license_dates(result, pages)
     pages = [page for page in pages if _trusted(page)]
     all_text = "\n".join(page.get("text") or "" for page in pages)
     for field, (label, pattern) in LABELS.get(tag, {}).items():

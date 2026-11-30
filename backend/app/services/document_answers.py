@@ -4,6 +4,7 @@ from decimal import Decimal, InvalidOperation
 from sqlalchemy import select
 import doc_types
 import money_values
+import pay_evidence
 from app.db.models import Extraction, File
 from app.services import attachments
 
@@ -98,7 +99,7 @@ def _none_read(db, files, fields):
 
     Sensitive fields never fall through to page text, so an unread SSN is never quoted from a page.
     """
-    wanted = [field for field in fields if field not in SENSITIVE and field != "date_of_birth"]
+    wanted = [field for field in fields if field not in SENSITIVE and field not in {"date_of_birth", "position"}]
     done = [file for file in files if file.status == "completed"]
     if not wanted or len(wanted) != len(fields) or not done:
         return False
@@ -192,6 +193,8 @@ LABELS = {
 
 def _value(row):
     value = row.corrected_value if row.corrected_value is not None else money_values.amount(row.field_name, row.value_raw or "", row.evidence_quote or "") or row.value_normalized or row.value_raw or ""
+    if row.field_name == "position" and row.corrected_value is None and not pay_evidence.title_matches_quote(value, row.evidence_quote):
+        return ""
     if row.field_name in SENSITIVE and value:
         compact = re.sub(r"[^a-zA-Z0-9]", "", value)
         return "••••" + compact[-4:] if len(compact) >= 4 else "Hidden; open the document to reveal"

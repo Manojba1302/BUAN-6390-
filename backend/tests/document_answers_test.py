@@ -4,6 +4,15 @@ from app.services.document_answers import intent, _file_lines, _value
 from app.db.models import Extraction
 
 class DocumentAnswerTests(unittest.TestCase):
+    def test_job_title_requires_a_matching_label_or_saved_correction(self):
+        row = Extraction(field_name="position", value_raw="QA Borrower", evidence_quote="Employee: QA Borrower")
+        self.assertEqual(_value(row), "")
+        row.value_raw = "Customer Support Specialist"
+        row.evidence_quote = "Position: Customer Support Specialist"
+        self.assertEqual(_value(row), "Customer Support Specialist")
+        row.corrected_value = "Team Lead"
+        self.assertEqual(_value(row), "Team Lead")
+
     def test_expiry_synonyms_route_to_license_field(self):
         for question in ("When does my driving license expire?", "What is the expiry date on my licence?", "License expiration date"):
             fields, tags = intent(question)

@@ -191,8 +191,42 @@ class ClassifyTests(unittest.TestCase):
         result = self._classify(pages, [{"document_type": "w2"}, {"document_type": "bank_statement"}])
         self.assertEqual((result["detected"], result["mixed"]), ("unknown", True))
 
+    def test_unknown_cover_does_not_hide_a_recognized_second_page(self):
+        cover = {"text": "Cover letter for the enclosed documents. " * 3, "image": None, "method": "native_text"}
+        form = {"text": "Form W-2 Wage and Tax Statement. " * 3, "image": None, "method": "native_text"}
+        answers = [{"document_type": "unknown", "evidence": ["cover letter"]},
+                   {"document_type": "w2", "evidence": ["Wage and Tax Statement"]}]
+        result = self._classify([cover, form], answers)
+        self.assertEqual((result["detected"], result["outcome"], result["mixed"]), ("w2", "matched", False))
+        self.assertEqual(json.loads(result["evidence"]), ["Wage and Tax Statement"])
+
     def test_no_pages(self):
         self.assertEqual(self._classify([], [])["detected"], "unknown")
+
+    def test_clear_license_scan_skips_second_read_for_classification_only(self):
+        text = "TEXAS DRIVER LICENSE\nSYNTHETIC QA\n3 DOB 01/01/1990\n4b EXP 03/20/2029"
+        page = {"text": text, "image": b"photo", "method": "ocr", "ocr_confidence": 97}
+        with patch.object(pipeline.ollama, "generate_json", return_value={"document_type": "drivers_license"}) as model:
+            self.assertEqual(pipeline._ask_model(page, text)[0], "drivers_license")
+            model.assert_not_called()
+            for weaker in ({**page, "ocr_confidence": 70}, {**page, "text": text.replace("EXP", "Date")}):
+                self.assertEqual(pipeline._ask_model(weaker, weaker["text"])[0], "drivers_license")
+            self.assertEqual(model.call_count, 2)
+
+    def test_short_clear_social_security_scan_is_readable_and_yields_fields(self):
+        scan = "SOCIAL SECURITY\nSYNTHETIC QA SAMPLE\n123-45-6789\nALEX SAMPLE"
+        image = {"pages": [{"text": "", "image": b"scan", "method": "vision"}]}
+        with patch.object(pipeline.pages, "read_document", return_value=image), patch.object(pipeline, "_ocr", return_value=(scan, 97)):
+            doc = pipeline.read(b"mock file", "application/pdf", "card.pdf")
+        with patch.object(pipeline.ollama, "generate_json", return_value={"full_name": "ALEX SAMPLE"}) as model:
+            self.assertEqual(pipeline.classify(doc, "ssn_card")["outcome"], "matched")
+            model.assert_not_called()
+            fields = pipeline.extract(doc, "ssn_card")
+            self.assertEqual(model.call_count, 1)
+            self.assertIsNone(model.call_args.kwargs["images"])
+        self.assertEqual((fields["ssn"]["value"], fields["ssn"]["method"], fields["ssn"]["page"]), ("123-45-6789", "ocr", 1))
+        self.assertIsNone(pipeline._trusted_card_number({"method": "ocr", "ocr_confidence": 50}, scan))
+        self.assertIsNone(pipeline._trusted_card_number(doc["pages"][0], scan + "\n111-22-3333"))
 
 
 class ExtractTests(unittest.TestCase):

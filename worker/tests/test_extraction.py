@@ -76,6 +76,18 @@ class ExtractionTests(unittest.TestCase):
         self.assertEqual(fields["license_number"]["value"], "52224976")    # kept from the text; the image does not overwrite it
         self.assertEqual(fields["license_number"]["method"], "ocr")
 
+    def test_license_date_proposed_from_different_label_is_rejected(self):
+        page = {"text": "3 DOB 01/01/1990\n4b EXP 03/20/2029", "method": "ocr", "ocr_confidence": 78}
+        fields = {"issue_date": {"value": "2029-03-20"}, "expiry_date": {"value": "2029-03-20"}}
+        result = pipeline._recover_evidence("drivers_license", [page], fields)
+        self.assertNotIn("issue_date", result)
+        self.assertEqual(result["expiry_date"]["value"], "2029-03-20")
+
+        page.update(text=page["text"] + "\n4a ISS 03/20/2024", ocr_confidence=94)
+        result = pipeline._recover_evidence("drivers_license", [page], fields)
+        self.assertEqual(result["issue_date"]["normalized"], "2024-03-20")
+        self.assertEqual(result["issue_date"]["quote"], "4a ISS 03/20/2024")
+
     def test_ocr_reads_the_high_resolution_copy(self):
         document = {"pages": [{"text": "", "method": "vision", "image": b"small", "ocr_image": b"large"}]}
         with patch.object(pipeline.pages, "read_document", return_value=document), patch.object(pipeline, "_ocr", return_value=("", 0.0)) as ocr:

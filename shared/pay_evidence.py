@@ -4,7 +4,7 @@ from datetime import datetime
 from decimal import Decimal, InvalidOperation
 
 RATE = re.compile(r"Pay\s+Rate\s*:\s*\$?([\d,]+\.\d{2})\s+(Semi[ -]?monthly|Bi[ -]?weekly|Weekly|Monthly|Annual(?:ly)?|Hourly)\b", re.I)
-TITLE = re.compile(r"Job[ \t]+Title[ \t]*:[ \t]*([^\r\n]+?)(?=\s+Pay\s+Rate\s*:|\r?\n|$)", re.I)
+TITLE = re.compile(r"(?mi)^[ \t]*(?:Job[ \t]+Title|Position)[ \t]*:[ \t]*([^\r\n]+?)(?=[ \t]+(?:Pay[ \t]+Rate|Employee|Employer|Department|Location|Gross[ \t]+Pay)[ \t]*:|\r?$)")
 
 
 # The date may sit on the line after its label: many PDFs store the label and the value as separate pieces.
@@ -75,14 +75,20 @@ def _check_rate_pair(candidates, existing):
 
 def valid_title(value):
     text = str(value or "").strip()
-    return bool(text) and not re.search(r"^(?:pay\s*rate|job\s*title|gross\s*pay|department|location)\s*:", text, re.I)
+    return bool(text) and not re.search(r"^(?:pay\s*rate|job\s*title|position|employee(?:\s+name)?|employer|gross\s*pay|department|location)\s*:", text, re.I)
+
+
+def title_matches_quote(value, quote):
+    expected = " ".join(str(value or "").casefold().split())
+    return bool(expected) and any(valid_title(match[1]) and " ".join(match[1].casefold().split()) == expected
+                                  for match in TITLE.finditer(quote or ""))
 
 
 def aligned_labels(page):
     """Recover label/value rows by PDF coordinates, rather than content-stream order."""
     words = page.get_text("words")
     lines = []
-    for label in ("Job Title:", "Pay Rate:"):
+    for label in ("Job Title:", "Position:", "Pay Rate:"):
         for rect in page.search_for(label):
             center = (rect.y0 + rect.y1) / 2
             row = sorted((w for w in words if w[0] >= rect.x1 - 1

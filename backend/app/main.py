@@ -36,9 +36,11 @@ for router in (lender_link.router, auth.router, google_auth.router, health.route
 
 @app.on_event("startup")
 def on_startup() -> None:
-    _initialize_database()
-    from app.services import prefill_jobs
+    from app.services import prefill_jobs, storage_cleanup
     from app.db.session import engine
+    if settings.database_manage_schema:
+        migrate_database()
+    app.state.cleanup_stop = storage_cleanup.start(engine)
     app.state.prefill_stop = prefill_jobs.start(engine)
     try:
         storage.ensure_bucket()
@@ -53,7 +55,7 @@ def stop_cleanup():
     app.state.prefill_stop.set()
 
 
-def _initialize_database():
+def migrate_database() -> None:
     from app.db.models import AuthAccount, AuthSession, PasswordReset, GoogleIdentity, GoogleChallenge
     from app.db.session import engine
     for table in (AuthAccount.__table__, AuthSession.__table__, PasswordReset.__table__, GoogleIdentity.__table__, GoogleChallenge.__table__):
@@ -64,9 +66,7 @@ def _initialize_database():
     SubmissionRecord.__table__.create(engine, checkfirst=True)
     SubmissionFile.__table__.create(engine, checkfirst=True)
     from app.db.models import StorageCleanup
-    from app.services import storage_cleanup
     StorageCleanup.__table__.create(engine, checkfirst=True)
-    app.state.cleanup_stop = storage_cleanup.start(engine)
     from app.db.archive import protect_existing
     protect_existing(engine)
     attachments.ensure(engine)               # one document in several applications
@@ -74,6 +74,8 @@ def _initialize_database():
     versions.ensure(engine)                  # replace keeps earlier versions
     from app.services import chat_history
     chat_history.ensure(engine)              # a vault chat needs no application
+    from app.services import prefill_jobs
+    prefill_jobs.install(engine)
 
 
 def _fix_checklist_spelling(engine) -> None:
@@ -86,3 +88,7 @@ def _fix_checklist_spelling(engine) -> None:
     except Exception as exc:                 # a missing table should not stop the API
         log.warning("checklist spelling fix skipped: %s", exc)
 
+
+
+if __name__ == '__main__':
+    migrate_database()

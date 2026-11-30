@@ -7,7 +7,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from pydantic import BaseModel, Field
-from sqlalchemy import delete, select, text
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.v1.fields import _dictionary
@@ -390,6 +390,7 @@ def submit(application_id: UUID, db: Session = Depends(get_db),
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Application not found")
     if app.status != "draft":
         raise HTTPException(status.HTTP_409_CONFLICT, "Only a draft application can be submitted.")
+    _check_lender_submission(customer, application_id)
     prefill_service.apply_pending(db, application_id=application_id)
     state = _ready_for_submission(application_id, db, customer)
     _freeze_submission(db, app, customer, state)
@@ -397,6 +398,17 @@ def submit(application_id: UUID, db: Session = Depends(get_db),
     audit.record(db, action="application.submitted", customer_id=customer.customer_id, application_id=application_id)
     db.commit()
     return {"application_id": str(application_id), "status": app.status, "reference": f"HF-{application_id.hex[:8].upper()}"}
+
+
+def _check_lender_submission(customer, application_id):
+    from app.api.v1.lender_link import linked_lenders
+    for loan in linked_lenders(customer.customer_id, application_id):
+        if loan["stage"] == "Withdrawn":
+            raise HTTPException(409, "Your lender withdrew this application.")
+        if loan["stage"] == "Expired" or loan.get("submission_window_closed"):
+            raise HTTPException(409, "The submission window for this application has expired. Contact your loan officer.")
+        if loan.get("withdrawal_status") == "pending":
+            raise HTTPException(409, "Your lender is reviewing a withdrawal request for this application.")
 
 
 def _ready_for_submission(application_id, db, customer):
@@ -448,39 +460,10 @@ def submitted_document(application_id: UUID, file_id: UUID, db: Session = Depend
     })
 
 
-@router.delete("/{application_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_draft(application_id: UUID, db: Session = Depends(get_db),
-                 customer: Customer = Depends(current_customer)) -> Response:
-    """A draft no lender has seen can be deleted outright: its answers, progress and chat go with it.
-    Its documents belong to the customer and stay in the vault, still in any other application."""
-    app = _owned(db, application_id, customer)
-    db.refresh(app, with_for_update=True)
-    if app.status != "draft":
-        raise HTTPException(status.HTTP_409_CONFLICT, "Only a draft can be deleted. This application was already sent.")
-    _refuse_if_shared(customer, app.application_id)
-    _release_files(db, app.application_id)
-    db.execute(delete(Application).where(Application.application_id == app.application_id))
-    audit.record(db, action="application.deleted", customer_id=customer.customer_id,
-                 payload={"application_id": str(application_id)})
-    db.commit()
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
-
-
-def _refuse_if_shared(customer: Customer, application_id: UUID) -> None:
-    """An application a lender invited the borrower to belongs to that loan; only the lender can withdraw it."""
-    from app.api.v1 import lender_link
-    lenders = lender_link.linked_lenders(customer.customer_id, application_id)
-    if lenders:
-        raise HTTPException(status.HTTP_409_CONFLICT,
-                            f"This application belongs to your loan with {lenders[0]['lender']}. Ask your loan officer if you need to withdraw it.")
-
-
-def _release_files(db: Session, application_id: UUID) -> None:
-    """A file pointing at this application points at another one it is in instead, or at none."""
-    db.execute(text("SET LOCAL homeflow.keep_links = 'on'"))
-    db.execute(text("""
-        UPDATE file f SET application_id = (
-            SELECT ad.application_id FROM application_document ad
-             WHERE ad.file_id = f.file_id AND ad.application_id <> :app
-             ORDER BY ad.attached_at DESC LIMIT 1)
-         WHERE f.application_id = :app"""), {"app": application_id})
+@router.delete("/{application_id}")
+def retain_application(application_id: UUID, db: Session = Depends(get_db),
+                       customer: Customer = Depends(current_customer)) -> None:
+    """Borrowers withdraw through their lender. HomeFlow retains the application record."""
+    _owned(db, application_id, customer)
+    raise HTTPException(status.HTTP_409_CONFLICT,
+                        "Applications stay in your records. Use Request withdrawal on the application to contact your lender.")

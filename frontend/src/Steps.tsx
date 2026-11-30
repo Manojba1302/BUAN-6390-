@@ -1,6 +1,7 @@
 /** Every step except documents is rendered straight from the field dictionary.
  *  Adding a field to the JSON adds it to the screen, with no change here. */
 import { useEffect, useState, type CSSProperties } from "react";
+import "./review.css";
 import { Icon } from "./icons";
 import { money, money2, num } from "./format";
 import { Cards, Field, Segmented, StepHero } from "./ui";
@@ -35,6 +36,7 @@ export interface StepProps {
 
 export function FormStep(props: StepProps) {
   const { dictionary, step } = props;
+  if (step.id === "review") return <ReviewStep {...props} />;
   const focused = dictionary.steps[0]?.id === step.id;
   return (
     <>
@@ -521,5 +523,113 @@ function Summary(props: StepProps) {
         </div>
       ))}
     </section>
+  );
+}
+
+
+/* ------------------------------------------------------------- review step */
+/** Plain words under each official question. The official text stays word for word; this only explains it. */
+const PLAIN: Record<string, string> = {
+  A: "Will you live in this home for most of the year?",
+  B: "Are you related to the seller, or do you do business with them?",
+  C: "Is anyone lending you money for this home that is not listed, like a family loan for the down payment?",
+  D1: "Are you applying for another mortgage somewhere else before this one closes?",
+  D2: "Are you opening new credit, like a car loan or a credit card, before closing?",
+  E: "Will another loan or claim on this home come first, like a solar or PACE loan?",
+  F: "Have you co-signed someone else's debt that is not listed here?",
+  G: "Has a court ordered you to pay money that you still owe?",
+  H: "Are you behind on a federal debt, like a student loan or back taxes?",
+  I: "Are you in a lawsuit where you might have to pay?",
+  J: "In the last 7 years, did you hand a home back to a lender to avoid foreclosure?",
+  K: "In the last 7 years, did you sell a home for less than you owed on it?",
+  L: "In the last 7 years, did a lender take back a home from you?",
+  M: "Have you filed for bankruptcy in the last 7 years?",
+};
+
+/** Step 6: the application at a glance, electronic documents, and the declarations as a quick answer grid. */
+function ReviewStep(props: StepProps) {
+  const { dictionary, progress, onGo, declarations, onDeclaration, values, onChange } = props;
+  const total = dictionary.declarations.length;
+  const answered = dictionary.declarations.filter((d) => declarations[d.code]).length;
+  const open = progress ? progress.steps.filter((s) => !s.complete) : [];
+  const left = progress ? progress.steps.reduce((n, s) => n + missingRows(s.missing, dictionary).reduce((m, [key]) =>
+    m + (key === "declarations" ? s.missing.filter((x) => x.startsWith("Declaration ")).length : 1), 0), 0) : 0;
+  const consent = values.econsent;
+  const [showConsent, setShowConsent] = useState(!consent);
+  useEffect(() => { if (!consent) setShowConsent(true); }, [consent]);
+
+  return (
+    <div className="rv">
+      <header className="rv-head">
+        <div><p className="rv-eyebrow">Step {dictionary.steps.length} of {dictionary.steps.length}</p>
+          <h1>Your application at a glance</h1></div>
+        <p className="rv-lede">{!progress ? "Checking your answers…" : open.length === 0 ? "Everything is answered. Check it once more, then send it."
+          : open.length === progress.steps.length ? "Every section still needs some answers. Use Fix it to jump straight to each one."
+          : `${open.length === 1 ? "One section still needs" : `${open.length} sections still need`} answers. Everything else is ready to send.`}</p>
+      </header>
+
+      {progress && <div className="rv-tiles">
+        {progress.steps.map((s, i) => {
+          const n = s.id === "review" ? s.missing.length : missingRows(s.missing, dictionary).length;
+          const label = s.label;
+          return <div className={"rv-tile" + (s.complete ? "" : " todo")} key={s.id}>
+            <div className="rv-tile-top"><b>{label}</b>
+              <span className={"rv-chip " + (s.complete ? "ok" : "warn")}>{s.complete ? <><Icon name="check" />Done</> : `${n} left`}</span></div>
+            <p>{s.complete ? "Everything answered" : n === 1 ? "One answer still needed" : `${n} answers still needed`}</p>
+            {!s.complete && s.id !== "review" && <button type="button" className="rv-fix" onClick={() => onGo(i)}>Fix it<Icon name="chevron" /></button>}
+          </div>;
+        })}
+      </div>}
+
+      <section className="rv-card rv-consent" aria-labelledby="rv-consent-title">
+        <span className="rv-consent-ico"><Icon name="pencil" /></span>
+        <div className="rv-consent-text">
+          <h2 id="rv-consent-title">Electronic documents</h2>
+          <p>Your disclosures come by email, you sign them on screen, and you can ask for paper at any time, free.</p>
+          {showConsent && <details className="rv-legal"><summary>Read the full agreement</summary>
+            <p>You have indicated that you wish to receive and sign the documents relating to your mortgage loan application,
+              closing disclosures and other mortgage-related communications electronically.</p>
+            <p>You are not required to receive or sign documents electronically, and you acknowledge that electronic signatures
+              are equivalent and equally binding as traditional signatures. If you do not consent, contact us to arrange paper documents.</p>
+            <p>You may withdraw your consent at any time. Withdrawing consent may delay your transaction. All actions taken before
+              withdrawing consent remain valid.</p></details>}
+        </div>
+        {consent && !showConsent
+          ? <div className="rv-consent-done"><span className={"rv-chip " + (consent === "agree" ? "ok" : "warn")}>{consent === "agree" ? <><Icon name="check" />You agreed</> : "You did not agree"}</span>
+              <button type="button" className="rv-ghost" onClick={() => setShowConsent(true)}>Change</button></div>
+          : <Segmented value={consent} labels={["I agree", "I do not agree"]} values={["agree", "decline"]}
+                       onChange={(v) => { onChange("econsent", v); if (v === "agree") setShowConsent(false); }} />}
+        {consent === "decline" && <div className="banner w rv-decline"><Icon name="alert" />
+          <div><b>We cannot continue online without this</b> Contact your loan officer to discuss receiving paper documents.</div></div>}
+      </section>
+
+      <section className="rv-card" aria-labelledby="rv-decl-title">
+        <div className="rv-decl-head">
+          <div><h2 id="rv-decl-title">Declarations</h2>
+            <p>Fourteen questions every lender asks. Answer them yourself: we never fill these in, and nothing in your documents can answer them.
+              Use Tab and the arrow keys to move quickly.</p></div>
+          <span className={"rv-chip " + (answered === total ? "ok" : "neu")}>{answered} of {total} answered</span>
+        </div>
+        <table className="rv-grid">
+          <thead><tr><th><span className="sr-only">Code</span></th><th>Question</th><th>Yes</th><th>No</th></tr></thead>
+          <tbody>{dictionary.declarations.map((d) => {
+            const a = declarations[d.code];
+            return <tr key={d.code} className={a ? "done" : ""}>
+              <td className="rv-code">{d.code}</td>
+              <td><span className="rv-q" id={`decl-${d.code}`}>{d.text}</span>{PLAIN[d.code] && <span className="rv-plain">In plain words: {PLAIN[d.code]}</span>}</td>
+              {(["yes", "no"] as const).map((v) => <td key={v} className="rv-pick">
+                <label className="rv-radio"><input type="radio" name={`decl-${d.code}`} value={v} checked={a === v}
+                  aria-label={`${v === "yes" ? "Yes" : "No"}: ${d.text}`} onChange={() => onDeclaration(d.code, v)} /><span aria-hidden="true" /></label></td>)}
+            </tr>;
+          })}</tbody>
+        </table>
+        {answered < total && <p className="err"><Icon name="alert" /><span>{total - answered} declaration{total - answered > 1 ? "s" : ""} still need an answer</span></p>}
+      </section>
+
+      <details className="rv-every">
+        <summary><span>See every answer, section by section</span><small>{left ? `${left} still needed across all sections` : "All answered"}</small></summary>
+        <Summary {...props} />
+      </details>
+    </div>
   );
 }

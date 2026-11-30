@@ -21,6 +21,7 @@ export function LoanMessages({app,loan}:{app:string;loan:string}) {
   }
   if(!thread) return <section className="loan-messages" aria-label="Messages with your loan team"><h3>Messages with your loan team</h3><p className="hint">{error||"Loading messages…"}</p></section>;
   const t=thread.team;
+  const unavailable=thread.lender_status==="suspended" || thread.lender_status==="closed";
   return <section className="loan-messages" aria-label="Messages with your loan team">
     <h3>Messages with your loan team</h3>
     <p className="hint">Loan officer <strong>{t.loan_officer}</strong>{t.loan_officer_nmls?` (NMLS ${t.loan_officer_nmls})`:""}{t.processor?<> · Processor <strong>{t.processor}</strong></>:null}.
@@ -28,7 +29,8 @@ export function LoanMessages({app,loan}:{app:string;loan:string}) {
     <ol className="thread">{thread.messages.length?thread.messages.map(m=><li key={m.id} className={m.sender_kind==="borrower"?"msg mine":"msg"}>
       <small>{m.sender_name} · {m.sender_role} · {new Date(m.created_at).toLocaleString()}</small><p>{m.body}</p></li>)
       :<li className="hint">No messages yet. Your loan team sees what you write here.</li>}</ol>
-    {t.stage!=="Withdrawn"&&<div className="composer">
+    {unavailable && <p className="hint">Your lender is {thread.lender_status === "closed" ? "closed" : "temporarily unavailable"}. Past messages are still available.</p>}
+    {!unavailable && !["Withdrawn", "Expired"].includes(t.stage)&&<div className="composer">
       <textarea className="ctl" rows={2} maxLength={4000} value={draft} aria-label="Message to your loan team" placeholder="Write to your loan team"
                 onChange={e=>{setDraft(e.target.value);setError("");}}/>
       <button className="btn" disabled={busy} onClick={()=>void send()}>{busy?"Sending…":"Send message"}</button></div>}
