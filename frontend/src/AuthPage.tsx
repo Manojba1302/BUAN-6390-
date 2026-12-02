@@ -4,9 +4,14 @@ import { GoogleSignIn } from "./GoogleSignIn";
 import { Icon } from "./icons";
 import type { CustomerProfile } from "./api";
 
+function hasLenderInvitation() {
+  return Boolean(new URLSearchParams(location.hash.slice(1)).get("lender-invite"));
+}
+
 export function AuthPage({onAuthenticated}:{onAuthenticated:(user:CustomerProfile)=>void}) {
   const [token,setToken] = useState(() => new URLSearchParams(location.hash.slice(1)).get("reset") || "");
-  const [mode,setMode]=useState(token ? "reset-password" : "login");
+  const [invited,setInvited] = useState(hasLenderInvitation);
+  const [mode,setMode]=useState(token ? "reset-password" : invited ? "register" : "login");
   const [email,setEmail]=useState(""); const [password,setPassword]=useState("");
   const [first,setFirst]=useState(""); const [last,setLast]=useState("");
   const [visible,setVisible]=useState(false);
@@ -16,17 +21,22 @@ export function AuthPage({onAuthenticated}:{onAuthenticated:(user:CustomerProfil
     // Capture first, then remove the secret from the URL after rendering.
     // State initializers must be pure: React StrictMode calls them twice.
     if(token) history.replaceState(null,"",location.pathname + location.search);
-    const receiveReset = () => {
+    const receiveLink = () => {
       const incoming = new URLSearchParams(location.hash.slice(1)).get("reset");
-      if(!incoming) return;
+      if(!incoming) {
+        const hasInvite = hasLenderInvitation();
+        setInvited(hasInvite);
+        if(hasInvite) { setToken(""); change("register"); }
+        return;
+      }
       setToken(incoming);setMode("reset-password");setPassword("");setConfirmation("");setError("");setMessage("");
     };
-    window.addEventListener("hashchange",receiveReset);
-    return () => window.removeEventListener("hashchange",receiveReset);
+    window.addEventListener("hashchange",receiveLink);
+    return () => window.removeEventListener("hashchange",receiveLink);
   }, [token]);
   const creating=mode === "register" || mode === "reset-password";
   const rules=[{label:"9+ characters",ok:password.length>=9},{label:"Upper & lowercase",ok:/[A-Z]/.test(password)&&/[a-z]/.test(password)},{label:"A number",ok:/[0-9]/.test(password)},{label:"A symbol: ! @ # $ % &",ok:/[!-/:-@\[-`{-~]/.test(password)}];
-  const title = mode === "register" ? "Your next chapter starts here." : mode === "forgot-password" ? "Let’s get you back in." : mode === "reset-password" ? "A fresh start." : "Welcome home.";
+  const title = mode === "register" ? (invited ? "Create your HomeFlow account" : "Your next chapter starts here.") : mode === "forgot-password" ? "Let’s get you back in." : mode === "reset-password" ? "A fresh start." : "Welcome home.";
   function change(next:string){setMode(next);setPassword("");setConfirmation("");setConfirmVisible(false);setVisible(false);setError("");setMessage("");}
   async function submit(event:React.FormEvent){
     event.preventDefault();
@@ -48,7 +58,7 @@ export function AuthPage({onAuthenticated}:{onAuthenticated:(user:CustomerProfil
       <div className="entry-caption"><Icon name="home"/><span>From the first step to your front door.</span></div>
     </aside>
     <main className="main">
-      <div className="auth-content"><p className="eyebrow">HOME STARTS WITH YOU</p><h1 className="h1">{title}</h1><p className="lede">{mode==="forgot-password" ? "Enter your email and we’ll send a password reset link." : mode==="reset-password" ? "Choose a new password for your HomeFlow account." : "One account. Everything you need for your home journey."}</p>
+      <div className="auth-content"><p className="eyebrow">HOME STARTS WITH YOU</p><h1 className="h1">{title}</h1><p className="lede">{mode==="forgot-password" ? "Enter your email and we’ll send a password reset link." : mode==="reset-password" ? "Choose a new password for your HomeFlow account." : invited ? "Use the email address your lender invited. If you already have a HomeFlow account, sign in with that email." : "One account. Everything you need for your home journey."}</p>
       {(mode==="login"||mode==="register")&&<div className="auth-tabs" aria-label="Account options"><button type="button" aria-pressed={mode==="login"} disabled={busy} onClick={()=>change("login")}>Sign in</button><button type="button" aria-pressed={mode==="register"} disabled={busy} onClick={()=>change("register")}>Create account</button></div>}
       <form className="card auth-form" onSubmit={submit}>
         {(mode==="login"||mode==="register")&&<GoogleSignIn mode={mode} onAuthenticated={onAuthenticated}/>}
