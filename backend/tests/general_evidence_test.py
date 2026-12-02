@@ -140,3 +140,14 @@ class GeneralEvidenceTests(unittest.TestCase):
             response=self.client.post("/api/v1/chat",json={"question":"Explain my lease","application_id":str(self.app_row.application_id)})
         self.assertEqual(response.status_code,200)
         self.assertEqual(response.json()["citations"],[])
+
+class BareVerdictRegression(unittest.TestCase):
+    def test_unrelated_quote_does_not_make_bare_answer_verifiable(self):
+        source = {"file_id": "paystub", "page": 1}
+        passages = [{**source, "content": "Gross pay: $3,000.00", "original_name": "paystub.pdf"}]
+        for verdict in ("No.", "Yes"):
+            answer = {"answer": verdict, "citations": [source],
+                      "support": [{**source, "quote": "Gross pay: $3,000.00"}]}
+            result = _supported_answer(answer, passages)
+            self.assertEqual(result["citations"], [])
+            self.assertIn("could not substantiate", result["answer"])

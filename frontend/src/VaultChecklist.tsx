@@ -231,7 +231,7 @@ function ActionsMenu({ doc, applications, onMenu, onOpen, onChanged, onMove, onR
         <button key={a.application_id} role="menuitem" onClick={act(() => void attach(a))}><Icon name="home" />Add to {purposeName(a.purpose)}</button>))}
       <button role="menuitem" onClick={act(() => onMove(doc))}><Icon name="folder" />Move to folder</button>
       {doc.document_tag === "other" && !busy && !locked && <button role="menuitem" onClick={act(() => onRetype(doc))}><Icon name="pencil" />Change type</button>}
-      <button role="menuitem" disabled={busy} onClick={act(() => onReplace(doc))}><Icon name="refresh" />Replace with new version</button>
+      <button role="menuitem" disabled={busy} onClick={act(() => onReplace(doc))}><Icon name="refresh" />{busy ? "Replace after document reading finishes" : "Replace with new version"}</button>
       <button role="menuitem" onClick={act(() => onVersions(doc))}><Icon name="history" />Version history</button>
       <hr />
       <button role="menuitem" className="danger" disabled={busy} onClick={act(() => void remove())}><Icon name="trash" />Delete</button>

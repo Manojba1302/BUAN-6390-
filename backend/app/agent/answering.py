@@ -49,6 +49,7 @@ Rules:
 - A difference between rate and gross does not establish overtime, extra hours, arrears or bonuses. State the reason is unknown unless explicitly documented.
 - Do not treat year-to-date earnings as current-period earnings. Do not invent deduction categories or amounts.
 - A missing earnings category is unknown, not zero. Never say no overtime or no bonus unless the evidence explicitly states zero or none.
+- If the requested detail is not mentioned, say you could not find it in the supplied excerpts. Do not answer with a bare yes or no.
 - Use document_type and original_name metadata exactly when describing a source.
 - For comparisons, discuss and cite each requested document separately; explain if one source is missing.
 - State the actual compared values from each source, not only that they match or differ.
@@ -210,7 +211,9 @@ def _supported_answer(answer, passages):
             quote = _comparable(item["quote"])
             if item.get("file_id") == p["file_id"] and item.get("page") == p["page"] and quote and (quote in _comparable(p["content"]) or quote in [_comparable(v) for v in values if isinstance(v, str)]):
                 proved.add((p["file_id"], p["page"]))
-    if not reply["citations"] or any((c["file_id"],c["page"]) not in proved for c in reply["citations"]):
+    # A quote from the same page does not establish an unqualified yes or no.
+    bare_verdict = _comparable(reply["answer"]) in {"yes", "no"}
+    if bare_verdict or not reply["citations"] or any((c["file_id"],c["page"]) not in proved for c in reply["citations"]):
         return {"answer": "I could not substantiate an answer from the available evidence. Please review the linked documents or ask a more specific question.", "citations": [], "evidence": passages, "document_links": list({p["file_id"]:{"file_id":p["file_id"],"original_name":p["original_name"]} for p in passages}.values())}
     return reply
 
