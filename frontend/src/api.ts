@@ -91,7 +91,12 @@ async function streamChat(id: string, question: string, onDraft: (text: string) 
 }
 
 export interface CustomerProfile { customer_id: string; email: string; first_name: string; last_name: string }
+export type BorrowerInvitation = { email: string; first_name: string | null; last_name: string | null };
+
 export const auth = {
+  borrowerInvitation: (token: string) => request<BorrowerInvitation>("/auth/borrower-invitation", {
+    ...json({ token }), method: "POST",
+  }),
   googleConfig: () => request<{client_id:string}>("/auth/google/config"),
   googleChallenge: () => request<{nonce:string}>("/auth/google/challenge", {method:"POST"}),
   googleLogin: (credential:string,password:string) => request<CustomerProfile>("/auth/google/login", {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({credential,password})}),

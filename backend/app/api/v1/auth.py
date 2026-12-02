@@ -63,6 +63,7 @@ class Registration(Credentials):
     _password_policy = field_validator("password")(validate_new_password)
     first_name: str = Field(min_length=1, max_length=80)
     last_name: str = Field(min_length=1, max_length=80)
+    invitation_token: str | None = Field(default=None, min_length=32, max_length=128)
 
 class ResetBody(BaseModel):
     token: str = Field(min_length=32, max_length=256)
@@ -84,8 +85,30 @@ def establish(db, response, customer):
     response.headers["Cache-Control"] = "no-store"
     return profile(customer)
 
+class InvitationDetailsRequest(BaseModel):
+    token: str = Field(min_length=32, max_length=128)
+
+
+def invited_borrower(token: str) -> dict:
+    from app.api.v1.lender_link import lender_request
+    try:
+        return lender_request("POST", "/internal/borrower-invitation-details", json={"token": token})
+    except HTTPException as exc:
+        if exc.status_code == 404:
+            raise HTTPException(404, "This invitation is invalid, expired, or already accepted.") from exc
+        raise
+
+
+@router.post("/borrower-invitation")
+def borrower_invitation(body: InvitationDetailsRequest, response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    return invited_borrower(body.token)
+
+
 @router.post("/register", status_code=201)
 def register(body: Registration, response: Response, db: Session = Depends(get_db)):
+    if body.invitation_token and invited_borrower(body.invitation_token)["email"].strip().lower() != body.email:
+        raise HTTPException(422, "Use the email address on the invitation. Ask your lender to correct it if needed.")
     # Never allow public registration to claim existing email-only demo data.
     if db.scalar(select(Customer).where(Customer.email == body.email)):
         raise HTTPException(409, "Account cannot be created with this email. Log in or contact support.")

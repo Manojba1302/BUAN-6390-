@@ -12,7 +12,7 @@ import type { ApplicationListItem, DocumentSummary } from "./types";
 
 type Req = { request_id: string; title: string; status: string; reason: string | null; revision: number | null };
 type TeamLoan = { app: string; loan_id: string; lender: string; stage: string; lender_status?: LenderStatus;
-  withdrawal_status?: WithdrawalStatus | null; requests: Req[] };
+  withdrawal_status?: WithdrawalStatus | null; requests: Req[] | null };
 
 const CLOSED = ["Complete", "Exported", "Withdrawn", "Expired"];
 const lenderUnavailable = (loan: TeamLoan) => loan.lender_status === "suspended" || loan.lender_status === "closed";
@@ -64,7 +64,7 @@ function linkStatus(loans: TeamLoan[]): LoanLinkStatus {
 async function loadApplicationLoans(app: string): Promise<TeamLoan[]> {
   const targets = await api.lenders(app);
   return Promise.all(targets.map(async target => ({
-    app, ...target, requests: await api.documentRequests(app, target.loan_id),
+    app, ...target, requests: await api.documentRequests(app, target.loan_id).catch(() => null),
   })));
 }
 
@@ -212,9 +212,9 @@ function TeamPanel({ loan, docs, note, error, onRetry, onDone, onClose }: { loan
   const close = usePanel(true, onClose);
   const unavailable = lenderUnavailable(loan);
   const closed = unavailable || CLOSED.includes(loan.stage);
-  const open = loan.requests.filter(isOpen);
-  const sent = loan.requests.filter(r => r.status === "received" || r.status === "accepted");
-  const total = loan.requests.length;
+  const open = loan.requests?.filter(isOpen) ?? [];
+  const sent = loan.requests?.filter(r => r.status === "received" || r.status === "accepted") ?? [];
+  const total = loan.requests?.length ?? 0;
   const [selectedTab, setTab] = useState<"send" | "sent" | "talk" | null>(null);
   const tab = selectedTab && !(closed && selectedTab === "send") ? selectedTab
     : !closed && open.length ? "send" : sent.length ? "sent" : "talk";
@@ -234,24 +234,25 @@ function TeamPanel({ loan, docs, note, error, onRetry, onDone, onClose }: { loan
             <div><h2 id="lt-title">{title}</h2><p>{hd(loan.loan_id)} · {loan.stage}</p></div>
             <button ref={close} type="button" className="lt-x" aria-label="Close" onClick={onClose}>×</button>
           </div>
-          <div className="lt-sum">
+          {loan.requests && <div className="lt-sum">
             <span className="lt-ringbig" style={{ ["--pct" as string]: `${pct}%` }} role="img" aria-label={`${sent.length} of ${total} sent`}><span>{sent.length}/{total}</span></span>
             <span><b>{unavailable ? "Your lender is unavailable" : closed ? `This loan is ${loan.stage.toLowerCase()}` : open.length ? `${open.length} ${open.length === 1 ? "document" : "documents"} needed` : total ? "Everything is sent" : "Nothing asked for yet"}</b>
               <small>{unavailable ? "You can review your history. Sending documents and messages is paused." : closed ? "This loan can’t receive new documents." : open.length ? "Pick each one from your Vault or upload it" : total ? "Your loan team is reviewing what you sent" : "Requests from your loan team show up here"}</small></span>
-          </div>
+          </div>}
         </header>
         <div className="lt-pb">
           {error && <p className="lt-error" role="alert">Couldn’t refresh your loan team. {error} <button type="button" className="btn sec" onClick={onRetry}>Retry</button></p>}
+          {loan.requests === null && <p className="lt-error" role="alert">Document requests couldn’t load. <button type="button" className="btn sec" onClick={onRetry}>Retry document requests</button></p>}
           {note && <p className="lt-note" role="status">{note}</p>}
           <div className="lt-seg" role="tablist" aria-label="Your loan">
             {tabs.map(t => <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} className={tab === t.id ? "on" : ""} onClick={() => setTab(t.id)}>
               {t.label}{t.count ? <em>{t.count}</em> : null}</button>)}
           </div>
-          {!closed && tab === "send" && (open.length ? <ul className="lt-list">
+          {loan.requests && !closed && tab === "send" && (open.length ? <ul className="lt-list">
               {open.map(r => <RequestRow key={r.request_id} loan={loan} req={r} docs={docs} open={r.request_id === shownCurrent}
                 place={places[Math.min(open.filter(o => o.request_id !== shownCurrent).indexOf(r), 1)] ?? "Later"} onOpen={() => setCurrent(r.request_id)} onDone={onDone} />)}
             </ul> : <p className="lt-empty">Nothing to send right now. When your loan team asks for a document, it shows up here.</p>)}
-          {tab === "sent" && (sent.length ? <ul className="lt-done">
+          {loan.requests && tab === "sent" && (sent.length ? <ul className="lt-done">
               {sent.map(r => <li key={r.request_id}><span>{r.title}</span>{r.status === "accepted" ? <em className="lt-chip ok">Accepted</em> : <em className="lt-chip info">Waiting for review</em>}</li>)}
             </ul> : <p className="lt-empty">Nothing sent yet. What you send shows up here with its review status.</p>)}
           {tab === "talk" && <div className="lt-talk"><LoanMessages app={loan.app} loan={loan.loan_id} /></div>}
@@ -305,7 +306,7 @@ function WithdrawalAction({ loan, onRefresh }: { loan: TeamLoan; onRefresh: () =
 function TeamChip({ loan, onOpen }: { loan: TeamLoan; onOpen: () => void }) {
   const unavailable = lenderUnavailable(loan);
   const closed = unavailable || CLOSED.includes(loan.stage);
-  const open = loan.requests.filter(isOpen).length;
+  const open = loan.requests?.filter(isOpen).length ?? 0;
   const label = loan.stage === "Withdrawn" ? `${loan.lender} · Withdrawn` : loan.withdrawal_status === "pending"
     ? `${loan.lender} · Withdrawal requested` : unavailable ? `${loan.lender} · Read only` : closed ? `${loan.lender} · ${loan.stage}`
     : open ? `${loan.lender} needs ${open === 1 ? "a document" : "documents"}` : `${loan.lender} · your loan team`;

@@ -44,6 +44,23 @@ class AuthTests(unittest.TestCase):
         self.assertEqual(self.client.post("/api/v1/auth/logout",headers=self.headers).status_code,200)
         self.client.cookies.set("homeflow_session",token)
         self.assertEqual(self.client.get("/api/v1/auth/me").status_code,401)
+    def test_invitation_prefills_details_and_requires_the_invited_email(self):
+        from unittest.mock import patch
+
+        token = "qa-invite-token-" + "x" * 24
+        details = {"email": "invited@example.test", "first_name": "Maya", "last_name": "Original"}
+        with patch.object(auth, "invited_borrower", return_value=details):
+            preview = self.client.post("/api/v1/auth/borrower-invitation", headers=self.headers, json={"token": token})
+            self.assertEqual(preview.json(), details)
+            self.assertEqual(preview.headers["cache-control"], "no-store")
+            payload = {"email": "other@example.test", "password": "Secure@123",
+                       "first_name": "Maya", "last_name": "Corrected", "invitation_token": token}
+            self.assertEqual(self.client.post("/api/v1/auth/register", headers=self.headers, json=payload).status_code, 422)
+            payload["email"] = details["email"]
+            created = self.client.post("/api/v1/auth/register", headers=self.headers, json=payload)
+            self.assertEqual(created.status_code, 201)
+            self.assertEqual(created.json()["last_name"], "Corrected")
+
     def test_password_reset_and_replay(self):
         self.register();token=self.client.cookies.get("homeflow_session")
         emails=[]
