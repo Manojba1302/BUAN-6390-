@@ -40,6 +40,8 @@ def on_startup() -> None:
     from app.db.session import engine
     if settings.database_manage_schema:
         migrate_database()
+    from app.services import submission_notice
+    app.state.notice_stop = submission_notice.start(engine)
     app.state.cleanup_stop = storage_cleanup.start(engine)
     app.state.prefill_stop = prefill_jobs.start(engine)
     try:
@@ -51,6 +53,7 @@ def on_startup() -> None:
 
 @app.on_event("shutdown")
 def stop_cleanup():
+    app.state.notice_stop.set()
     app.state.cleanup_stop.set()
     app.state.prefill_stop.set()
 
@@ -74,8 +77,16 @@ def migrate_database() -> None:
     versions.ensure(engine)                  # replace keeps earlier versions
     from app.services import chat_history
     chat_history.ensure(engine)              # a vault chat needs no application
+    install_jobs(engine)
+
+
+def install_jobs(engine):
     from app.services import prefill_jobs
     prefill_jobs.install(engine)
+    from app.services.submission_notice import SCHEMA
+    from sqlalchemy import text
+    with engine.begin() as conn:
+        conn.execute(text(SCHEMA))
 
 
 def _fix_checklist_spelling(engine) -> None:

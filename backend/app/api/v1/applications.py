@@ -390,11 +390,13 @@ def submit(application_id: UUID, db: Session = Depends(get_db),
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Application not found")
     if app.status != "draft":
         raise HTTPException(status.HTTP_409_CONFLICT, "Only a draft application can be submitted.")
-    _check_lender_submission(customer, application_id)
+    loans = _check_lender_submission(customer, application_id)
     prefill_service.apply_pending(db, application_id=application_id)
     state = _ready_for_submission(application_id, db, customer)
     _freeze_submission(db, app, customer, state)
     app.submitted_at = datetime.now(timezone.utc)
+    from app.services import submission_notice
+    submission_notice.enqueue(db, app, loans or [])
     audit.record(db, action="application.submitted", customer_id=customer.customer_id, application_id=application_id)
     db.commit()
     return {"application_id": str(application_id), "status": app.status, "reference": f"HF-{application_id.hex[:8].upper()}"}
@@ -402,13 +404,15 @@ def submit(application_id: UUID, db: Session = Depends(get_db),
 
 def _check_lender_submission(customer, application_id):
     from app.api.v1.lender_link import linked_lenders
-    for loan in linked_lenders(customer.customer_id, application_id):
+    loans = linked_lenders(customer.customer_id, application_id)
+    for loan in loans:
         if loan["stage"] == "Withdrawn":
             raise HTTPException(409, "Your lender withdrew this application.")
         if loan["stage"] == "Expired" or loan.get("submission_window_closed"):
             raise HTTPException(409, "The submission window for this application has expired. Contact your loan officer.")
         if loan.get("withdrawal_status") == "pending":
             raise HTTPException(409, "Your lender is reviewing a withdrawal request for this application.")
+    return loans
 
 
 def _ready_for_submission(application_id, db, customer):
