@@ -10,6 +10,13 @@ import { api, ApiError, formPreview, signedFormUrl, type FormQuestion, type Lend
 type Props = { app: string; loan: string; requestId: string; lender: string; onClose: () => void; onSent: (note: string) => void };
 const errorText = (e: unknown) => e instanceof ApiError || e instanceof Error ? e.message : "That didn't work. Please try again.";
 /** A question asked only after a certain choice (such as the FHA amount after FHA) shows only once that choice is made. */
+/** Saved answers, plus details filled in from the application (such as the property address) where nothing is saved yet. */
+const startingAnswers = (f: LenderForm) => {
+  const start: Record<string, string> = { ...(f.answers ?? {}) };
+  for (const q of f.questions) if (q.default && !start[q.id]) start[q.id] = q.default;
+  return start;
+};
+
 export const applies = (q: FormQuestion, all: FormQuestion[], answers: Record<string, string>) => {
   if (!q.when) return true;
   const group = all.find(g => g.kind === "choice" && g.options?.some(o => o.box === q.when));
@@ -35,7 +42,7 @@ export function FillAndSign({ app, loan, requestId, lender, onClose, onSent }: P
   latest.current = finish;
   useEffect(() => {
     api.lenderForm(app, loan, requestId).then(f => {
-      setForm(f); setName(f.your_name); setAnswers(f.answers ?? {});
+      setForm(f); setName(f.your_name); setAnswers(startingAnswers(f));
       if (f.phase === "signing") setStep("sign");
     }).catch(e => setLoadError(errorText(e)));
     close.current?.focus();

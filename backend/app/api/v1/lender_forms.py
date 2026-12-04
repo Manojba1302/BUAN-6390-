@@ -22,7 +22,7 @@ from app.services import audit
 
 router = APIRouter()
 LABELS = {"full_name": "Full name", "legalName": "Name as printed on your ID", "firstName": "First name", "lastName": "Last name",
-          "email": "Email", "phone": "Mobile phone", "current_address": "Current address"}
+          "email": "Email", "phone": "Mobile phone", "current_address": "Current address", "property_address": "Property address"}
 
 
 def _call(method: str, path: str, **kwargs) -> httpx.Response:
@@ -49,11 +49,17 @@ def application_values(db: Session, app, customer: Customer) -> dict:
     field = {name: (value or "").strip() for name, value in rows}
     first = field.get("firstName") or customer.first_name or ""
     last = field.get("lastName") or customer.last_name or ""
-    street = ", ".join(p for p in (field.get("addr1"), field.get("city")) if p)
-    place = " ".join(p for p in (field.get("state"), field.get("zip")) if p)
     return {"full_name": " ".join(p for p in (first, last) if p), "legalName": field.get("legalName", ""), "firstName": first,
             "lastName": last, "email": field.get("email") or customer.email or "", "phone": field.get("phone") or customer.phone or "",
-            "current_address": ", ".join(p for p in (street, place) if p)}
+            "current_address": _address(field, "addr1", "city", "state", "zip"),
+            "property_address": _address(field, "propAddr1", "propCity", "propState", "propZip")}
+
+
+def _address(field: dict, street: str, city: str, state: str, zip_code: str) -> str:
+    """One line, as a form prints it: "12 Elm St, Dallas, TX 75080"."""
+    line = ", ".join(p for p in (field.get(street), field.get(city)) if p)
+    place = " ".join(p for p in (field.get(state), field.get(zip_code)) if p)
+    return ", ".join(p for p in (line, place) if p)
 
 
 def _path(customer: Customer, app: UUID, loan: UUID, rid: UUID) -> str:
@@ -66,6 +72,9 @@ def form(app: UUID, loan: UUID, rid: UUID, customer: Customer = Depends(current_
     data = _call("GET", _path(customer, app, loan, rid)).json()
     known = application_values(db, application, customer)
     data["application_values"] = [{"key": k, "label": LABELS.get(k, k), "value": known.get(k, "")} for k in data.pop("application_sources", [])]
+    for question in data.get("questions", []):
+        if question.get("from"):   # filled in from the application; the borrower can correct it on this form
+            question["default"] = known.get(question["from"], "")
     data["your_name"] = known["full_name"]
     return data
 

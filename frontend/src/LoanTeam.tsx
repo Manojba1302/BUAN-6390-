@@ -204,7 +204,7 @@ function RequestRow({ loan, req, docs, open, place, onOpen, onDone, submitted = 
           : <button type="button" className="lt-b p" onClick={() => setFilling(true)}>{phase === "answering" ? "Answer questions" : phase === "signing" ? "Review and sign" : rejected ? "Fill in again and sign" : "Fill and sign"}</button>}
       </div>}
       {filling && <FillAndSign app={loan.app} loan={loan.loan_id} requestId={req.request_id} lender={loan.lender}
-                               onClose={() => setFilling(false)} onSent={note => onDone(note)} />}
+                               onClose={() => setFilling(false)} onSent={note => { setFilling(false); onDone(note); }} />}
       {!form && !picking && <div className="lt-actions">
         {returned && <a className="lt-b" href={blankFormUrl(loan.app, loan.loan_id, req.request_id)} download>Download form</a>}
         <button type="button" className="lt-b" disabled={busy} onClick={() => setPicking(true)}>From Vault</button>
@@ -354,7 +354,9 @@ export function ChecklistSharing({ application, documents, onChanged, children, 
   const [open, setOpen] = useState("");
   const [notice, setNotice] = useState<{ request: string; text: string }>();
   if (error) return <>{children(tag => tag === null ? <p role="alert">Couldn’t load lender requests. <button type="button" onClick={() => void load()}>Retry</button></p> : null)}</>;
-  return <>{children(tag => loans.map(loan => {
+  // Requests for a document type (pay stubs, W-2s) are answered from the loan team panel at the top, so the tiles stay
+  // as they were: one tile per document with its count. Only requests without a type (forms, other files) show here.
+  return <>{children(tag => tag !== null ? null : loans.map(loan => {
     const rows = loan.requests?.filter(r => (r.document_tag ?? null) === tag) ?? [];
     const used = new Set(loan.requests?.map(r => r.source_id));
     if (!rows.length) return null;

@@ -106,7 +106,7 @@ export const auth = {
 };
 /** A form the loan team asked the borrower to fill and sign (built from the lender's setup of a state form). */
 export interface FormQuestion { id: string; kind: "text" | "date" | "number" | "choice"; question: string; hint: string; required: boolean;
-  options?: { label: string; box: string }[]; when?: string | null }
+  options?: { label: string; box: string }[]; when?: string | null; default?: string }
 export interface LenderForm {
   request_id: string; title: string; lender: string; description: string; questions: FormQuestion[]; pages: number;
   lender_values: { label: string; value: string }[]; application_values: { key: string; label: string; value: string }[];
