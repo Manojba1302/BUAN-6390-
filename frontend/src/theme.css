@@ -996,7 +996,7 @@ html body .app .lt-need:hover { filter: brightness(1.04); }
 html body .app .lt-need:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
 html body .app .lt-need em { font-style: normal; min-width: 26px; height: 26px; border-radius: 999px; display: grid; place-items: center; background: var(--hf-ink); color: var(--hf-lime, #c9f27b); font-size: 13px; }
 html body .app .lt-need.quiet { background: rgba(255, 255, 255, .1); color: #fff; padding-right: 16px; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .22); font-weight: 600; }
-html body .app .vs-work .lt-need.quiet, html body .app main > .lt-chips .lt-need.quiet { background: var(--hf-soft); color: var(--hf-ink); box-shadow: inset 0 0 0 1px var(--hf-line); }
+html body .app .vs-work .lt-need.quiet, html body .app main > .lt-chips .lt-need.quiet, html body .app .hf-application-toolbar .lt-need.quiet { background: var(--hf-soft); color: var(--hf-ink); box-shadow: inset 0 0 0 1px var(--hf-line); }
 .lt-layer { position: fixed; inset: 0; z-index: 80; }
 .lt-dim { position: absolute; inset: 0; background: rgba(15, 30, 28, .3); }
 .lt-panel { position: absolute; top: 12px; right: 12px; bottom: 12px; width: min(470px, calc(100vw - 24px)); background: #fff; border-radius: 28px;
@@ -1080,3 +1080,87 @@ html body .app .lt-application-actions {
 html body .app .lt-application-actions section {
   min-width: 0;
 }
+
+/* ---------------------------------------------------------------- fill and sign a form from the loan team (Dec 3) */
+.lt-chip.form { background: var(--hf-info-soft); color: var(--hf-info); margin-left: auto; }
+.lt-signed { margin-left: 10px; font-size: 12.5px; font-weight: 600; color: var(--hf-brand); }
+.ff-layer { position: fixed; inset: 0; z-index: 90; display: flex; flex-direction: column; background: var(--hf-ground); color: var(--hf-ink); font-family: var(--font-ui); }
+.ff-top { display: flex; align-items: center; gap: 20px; padding: 16px 28px; background: var(--hf-ink); color: #fff; }
+.ff-titles { flex: 1; min-width: 0; }
+.ff-titles small { color: var(--hf-lime); font-size: 12.5px; font-weight: 600; letter-spacing: .02em; }
+.ff-titles h2 { margin: 2px 0 0; font-family: var(--font-display); font-size: 22px; font-weight: 650; letter-spacing: -.02em; color: #fff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ff-steps { list-style: none; display: flex; gap: 8px; margin: 0; padding: 0; }
+.ff-steps li { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px 6px 6px; border-radius: 999px; font-size: 13px; font-weight: 600; color: #b9cbc6; background: rgba(255,255,255,.06); }
+.ff-steps li i { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-style: normal; font-size: 12px; background: rgba(255,255,255,.12); }
+.ff-steps li.on { color: var(--hf-ink); background: var(--hf-lime); }
+.ff-steps li.on i { background: var(--hf-ink); color: var(--hf-lime); }
+.ff-steps li.done i { background: var(--hf-lime); color: var(--hf-ink); }
+.ff-x { width: 40px; height: 40px; border-radius: 50%; border: 0; background: rgba(255,255,255,.1); color: #fff; font-size: 22px; line-height: 1; cursor: pointer; }
+.ff-x:hover { background: rgba(255,255,255,.2); }
+.ff-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); gap: 24px; padding: 24px 28px; overflow: auto; }
+.ff-body.one { grid-template-columns: minmax(0, 1fr); place-items: start center; }
+.ff-main { display: flex; flex-direction: column; gap: 16px; background: var(--hf-surface); border-radius: var(--hf-radius-card); padding: 28px; align-self: start; }
+.ff-lede { margin: 0; color: var(--hf-text); font-size: 15px; line-height: 1.55; }
+.ff-muted { color: var(--hf-muted); font-size: 13px; }
+.ff-note { margin: 0; line-height: 1.5; }
+.ff-back { margin: 0; padding: 12px 14px; border-radius: 16px; background: var(--hf-warn-soft); color: var(--hf-warn); font-size: 14px; line-height: 1.5; }
+.ff-filled { border-radius: 20px; background: var(--hf-mint-soft); }
+.ff-filled-head { width: 100%; display: flex; align-items: center; gap: 12px; padding: 14px 16px; border: 0; background: none; text-align: left; cursor: pointer; font: inherit; color: inherit; }
+.ff-filled-head span:nth-child(2) { flex: 1; display: flex; flex-direction: column; }
+.ff-filled-head b { font-size: 14.5px; }
+.ff-filled-head small { color: var(--hf-muted); font-size: 12.5px; }
+.ff-filled-head em { font-style: normal; font-weight: 600; font-size: 13px; color: var(--hf-brand); }
+.ff-tick { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; background: var(--hf-brand); color: #fff; font-weight: 700; flex: none; }
+.ff-filled dl, .ff-summary dl { margin: 0; padding: 0 16px 14px; display: grid; gap: 8px; }
+.ff-filled dl div, .ff-summary dl div { display: flex; justify-content: space-between; gap: 16px; padding-top: 8px; border-top: 1px solid rgba(15,30,28,.06); }
+.ff-filled dt, .ff-summary dt { font-size: 13px; color: var(--hf-muted); display: flex; flex-direction: column; }
+.ff-filled dt small { font-size: 11.5px; }
+.ff-filled dd, .ff-summary dd { margin: 0; font-size: 14px; font-weight: 600; text-align: right; }
+.ff-filled > .ff-note { padding: 0 16px 14px; }
+.ff-q { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.ff-q > label, .ff-q legend { font-size: 15px; font-weight: 600; padding: 0; margin-bottom: 2px; }
+.ff-opt { font-weight: 500; color: var(--hf-muted); }
+.ff-hint { margin: 0 0 4px; font-size: 13px; color: var(--hf-muted); }
+.ff-input { font: 500 15px var(--font-ui); padding: 12px 14px; border-radius: var(--hf-radius-field); border: 1px solid var(--hf-field); background: #fff; color: var(--hf-ink); }
+.ff-input:focus { outline: none; border-color: var(--hf-brand); box-shadow: 0 0 0 3px var(--hf-mint); }
+.ff-choices { display: flex; flex-wrap: wrap; gap: 8px; }
+.ff-choice { position: relative; display: inline-flex; align-items: center; padding: 10px 18px; border-radius: 999px; border: 1px solid var(--hf-field); background: #fff; font-size: 14px; font-weight: 600; cursor: pointer; }
+.ff-choice input { position: absolute; opacity: 0; pointer-events: none; }
+.ff-choice.on { background: var(--hf-ink); border-color: var(--hf-ink); color: var(--hf-lime); }
+.ff-choice:has(input:focus-visible) { box-shadow: 0 0 0 3px var(--hf-mint); border-color: var(--hf-brand); }
+.ff-initials { display: flex; align-items: center; gap: 12px; margin: 0; font-size: 13.5px; color: var(--hf-text); }
+.ff-initials span { min-width: 44px; height: 32px; padding: 0 8px; display: grid; place-items: center; border-radius: 10px; background: var(--hf-ground); font-family: var(--font-mono); font-weight: 600; }
+.ff-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding-top: 4px; }
+.ff-actions.center { justify-content: center; }
+.ff-actions .lt-b { text-decoration: none; padding: 11px 20px; font-size: 14px; }
+.ff-actions .lt-b:disabled { cursor: not-allowed; opacity: .45; }
+.ff-summary { border-radius: 20px; background: var(--hf-soft); }
+.ff-summary-head { display: flex; justify-content: space-between; align-items: center; padding: 14px 16px 6px; }
+.ff-link { border: 0; background: none; padding: 0; font: 600 13px var(--font-ui); color: var(--hf-brand); cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.ff-sig { margin-top: 6px; min-height: 58px; padding: 6px 14px 4px; border-bottom: 2px solid var(--hf-ink); font: italic 32px "Segoe Script", "Brush Script MT", cursive; color: var(--hf-ink); }
+.ff-consent { display: flex; gap: 12px; align-items: flex-start; padding: 14px 16px; border-radius: 16px; background: var(--hf-soft); font-size: 14px; line-height: 1.5; cursor: pointer; }
+.ff-consent input { width: 20px; height: 20px; margin: 1px 0 0; accent-color: var(--hf-brand); flex: none; }
+.ff-preview { display: flex; flex-direction: column; gap: 10px; align-self: start; position: sticky; top: 0; }
+.ff-preview-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.ff-pages { display: inline-flex; gap: 4px; background: #fff; padding: 3px; border-radius: 999px; }
+.ff-pages button { border: 0; background: none; border-radius: 999px; padding: 6px 12px; font: 600 12.5px var(--font-ui); color: var(--hf-muted); cursor: pointer; }
+.ff-pages button.on { background: var(--hf-ink); color: var(--hf-lime); }
+.ff-sheet { border-radius: 18px; background: #fff; overflow: hidden; box-shadow: 0 20px 50px -30px rgba(15,30,28,.45); min-height: 300px; display: grid; place-items: center; transition: opacity .2s; }
+.ff-sheet.busy { opacity: .7; }
+.ff-sheet img { width: 100%; display: block; }
+.ff-done { max-width: 520px; margin-top: 8vh; background: #fff; border-radius: var(--hf-radius-card); padding: 40px 36px; text-align: center; }
+.ff-done-mark { width: 64px; height: 64px; margin: 0 auto 14px; border-radius: 50%; display: grid; place-items: center; background: var(--hf-lime); color: var(--hf-ink); font-size: 30px; font-weight: 700; }
+.ff-done h3 { margin: 0 0 8px; font-family: var(--font-display); font-size: 26px; letter-spacing: -.02em; }
+.ff-done p { margin: 0 0 20px; color: var(--hf-text); line-height: 1.55; }
+@media (max-width: 900px) { .ff-body { grid-template-columns: minmax(0, 1fr); padding: 16px; } .ff-top { padding: 14px 16px; } .ff-steps { display: none; } .ff-preview { position: static; } .ff-main { padding: 20px; } }
+@media (prefers-reduced-motion: reduce) { .ff-sheet { transition: none; } }
+
+/* Forms (Dec 3): Fill and sign in green, Download and return in blue, the loan team's note and the three steps. */
+.lt-chip.form { background: var(--hf-mint-soft); color: var(--hf-brand); }
+.lt-line .lt-chip.info { margin-left: auto; }
+.lt-note { margin: 4px 0 8px 30px; padding: 8px 12px; border-radius: 12px; background: var(--hf-soft); font-size: 13px; color: var(--hf-ink); font-style: italic; }
+.lt-steps { margin: 0 0 8px 30px; padding-left: 18px; font-size: 13px; color: var(--hf-muted); display: grid; gap: 2px; }
+a.lt-b { text-decoration: none; display: inline-flex; align-items: center; }
+.lt-wait { font-size: 13px; color: var(--hf-muted); padding: 6px 0; }
+.ff-wrong { display: inline-flex; gap: 8px; align-items: center; flex: 1; min-width: 260px; }
+.ff-wrong .ff-input { flex: 1; }

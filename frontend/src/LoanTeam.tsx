@@ -5,12 +5,15 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { api, ApiError, type LenderStatus, type WithdrawalStatus } from "./api";
+import { api, ApiError, blankFormUrl, signedFormUrl, type LenderStatus, type WithdrawalStatus } from "./api";
+import { FillAndSign } from "./FillAndSign";
 import { LoanMessages } from "./LoanMessages";
 import { LOAN_KINDS, vault } from "./vault";
 import type { ApplicationListItem, DocumentSummary } from "./types";
 
-type Req = { request_id: string; title: string; status: string; reason: string | null; revision: number | null };
+type Req = { request_id: string; title: string; document_tag?: string | null; source_id?: string | null; status: string; reason: string | null; revision: number | null; kind?: "upload" | "form" | "pdf";
+  completion?: "sign" | "return" | null; note?: string | null; updated?: boolean;
+  flow?: "sign_now" | "review"; phase?: "answering" | "completing" | "signing" | null; returned_reason?: string | null; flagged_reason?: string | null };
 type TeamLoan = { app: string; loan_id: string; lender: string; stage: string; lender_status?: LenderStatus;
   withdrawal_status?: WithdrawalStatus | null; requests: Req[] | null };
 
@@ -68,7 +71,7 @@ async function loadApplicationLoans(app: string): Promise<TeamLoan[]> {
   })));
 }
 
-function useTeamLoans(applications: ApplicationListItem[], panelOpen: boolean) {
+function useTeamLoans(applications: Pick<ApplicationListItem, "application_id">[], panelOpen: boolean) {
   const apps = applications.map(a => a.application_id).join(",");
   const [snapshot, setSnapshot] = useState<{ apps: string; loans: TeamLoan[]; error: string }>();
   const generation = useRef(0);
@@ -112,12 +115,16 @@ function updateLoanLinks(scope: string[], results: PromiseSettledResult<TeamLoan
 }
 
 /** Pick a Vault file for one request. The best match is selected for you. */
-function FromVault({ docs, title, lender, busy, onSend, onCancel }: {
-  docs: DocumentSummary[]; title: string; lender: string; busy: boolean; onSend: (fileId: string) => void; onCancel: () => void;
+function FromVault({ docs, title, tag, lender, busy, onSend, onCancel }: {
+  docs: DocumentSummary[]; title: string; tag?: string | null; lender: string; busy: boolean; onSend: (fileId: string) => void; onCancel: () => void;
 }) {
-  const ranked = rankForRequest(docs, title).slice(0, 5);
+  const ranked = rankForRequest(tag ? docs.filter(d => d.document_tag === tag) : docs, title).slice(0, 5);
   const [chosen, setChosen] = useState(ranked[0]?.file_id ?? "");
-  if (!ranked.length) return <div className="lt-pick"><p className="hint">Your Vault has no files yet. Use Upload new instead.</p>
+  // Files HomeFlow could not read are left out on purpose; say so instead of claiming the Vault is empty.
+  const unreadable = docs.some(d => d.status === "failed");
+  if (!ranked.length) return <div className="lt-pick"><p className="hint">{unreadable
+      ? "None of your Vault files can be sent yet: we could not read them. Replace them with clearer copies in your Vault, or use Upload new."
+      : "Your Vault has no files yet. Use Upload new instead."}</p>
     <button type="button" className="btn sec" onClick={onCancel}>Close</button></div>;
   return (
     <fieldset className="lt-pick">
@@ -139,10 +146,11 @@ function FromVault({ docs, title, lender, busy, onSend, onCancel }: {
 const CHEVRON = <svg className="lt-chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>;
 
 /** One request. Open: its two ways to send. Closed: one line that opens it. */
-function RequestRow({ loan, req, docs, open, place, onOpen, onDone }: {
-  loan: TeamLoan; req: Req; docs: DocumentSummary[]; open: boolean; place: string; onOpen: () => void; onDone: (note: string) => void;
+function RequestRow({ loan, req, docs, open, place, onOpen, onDone, submitted = false }: {
+  loan: TeamLoan; req: Req; docs: DocumentSummary[]; open: boolean; place: string; onOpen: () => void; onDone: (note: string) => void; submitted?: boolean;
 }) {
   const [picking, setPicking] = useState(false);
+  const [filling, setFilling] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const file = useRef<HTMLInputElement>(null);
@@ -150,7 +158,7 @@ function RequestRow({ loan, req, docs, open, place, onOpen, onDone }: {
     setBusy(true); setError("");
     try {
       const doc = docs.find(d => d.file_id === fileId);
-      if (doc && doc.application_id !== loan.app) await vault.attach(fileId, loan.app).catch(() => undefined);   // already attached is fine
+      if (!submitted && doc && doc.application_id !== loan.app) await vault.attach(fileId, loan.app).catch(() => undefined);   // already attached is fine
       const result = await api.sendDocument(loan.app, loan.loan_id, fileId, req.request_id);
       setPicking(false);
       onDone(result.status === "sent_email_failed" ? `${req.title} sent. The email to your loan team could not be delivered.` : `${req.title} sent to ${loan.lender}.`);
@@ -158,34 +166,53 @@ function RequestRow({ loan, req, docs, open, place, onOpen, onDone }: {
   }
   async function upload(f?: File) {
     if (!f) return;
+    if (req.completion === "return" && !/\.pdf$/i.test(f.name)) {
+      setError("Return the completed form as a PDF.");
+      return;
+    }
     setBusy(true); setError("");
     try {
-      const tag = guessTag(req.title);
+      const tag = req.document_tag ?? guessTag(req.title);
       const folder = LOAN_KINDS.find(k => k.tag === tag)?.folder ?? "";
-      const saved = await vault.upload(f, tag ?? "other", folder, null, { auto: !tag, applicationId: loan.app });
+      const saved = await vault.upload(f, tag ?? "other", folder, null, { auto: !tag, applicationId: submitted ? undefined : loan.app });
       const result = await api.sendDocument(loan.app, loan.loan_id, saved.duplicate_of ?? saved.file_id, req.request_id);
       onDone(result.status === "sent_email_failed" ? `${req.title} sent. The email to your loan team could not be delivered.` : `${req.title} uploaded and sent to ${loan.lender}.`);
     } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
   }
   const rejected = req.status === "rejected";
-  const sub = rejected && req.reason ? `Sent back: "${req.reason}"` : open ? "Asked by your loan team" : place;
+  const form = req.completion === "sign", returned = req.completion === "return";
+  const phase = req.phase;
+  const how = phase === "answering" ? (req.returned_reason ? `Update your answers: "${req.returned_reason}"` : "Answer a few questions. You'll sign later")
+    : phase === "completing" ? (req.flagged_reason ? "You asked for a change. Your loan team is fixing it" : "Your loan team is adding their part")
+    : phase === "signing" ? "Ready to review and sign"
+    : form ? "Fill and sign here, no printing" : returned ? "Download it, fill it in, then upload it here" : open ? "Asked by your loan team" : place;
+  const sub = rejected && req.reason ? `Sent back: "${req.reason}"` : req.updated ? `Updated by your loan team · ${how}` : how;
   if (!open) return (
     <li><button type="button" className="lt-line" onClick={onOpen} aria-label={`${req.title}. ${sub}. Open to send it`}>
       <span className={`lt-ring${rejected ? " back" : ""}`} aria-hidden="true" />
-      <span className="lt-text"><b>{req.title}</b><small className={rejected ? "warn" : ""}>{sub}</small></span>{CHEVRON}</button></li>);
+      <span className="lt-text"><b>{req.title}</b><small className={rejected ? "warn" : ""}>{sub}</small></span>{form && <em className="lt-chip form">Fill and sign</em>}{returned && <em className="lt-chip info">Download and return</em>}{CHEVRON}</button></li>);
   return (
     <li className={`lt-now${rejected ? " is-back" : ""}`}>
       <div className="lt-line static">
         <span className="lt-ring now" aria-hidden="true" />
         <span className="lt-text"><b>{req.title}</b><small className={rejected ? "warn" : ""}>{sub}</small></span>
       </div>
-      {!picking && <div className="lt-actions">
+      {req.note && <p className="lt-note">From your loan team: "{req.note}"</p>}
+      {returned && <ol className="lt-steps"><li>Download the blank form.</li><li>Fill it in with a PDF editor, or print, fill and scan it.</li><li>Upload it here, or pick it from your Vault.</li></ol>}
+      {form && <div className="lt-actions">
+        {phase === "completing" ? <span className="lt-wait">Nothing to do yet. You'll get an email when it's ready to sign.</span>
+          : <button type="button" className="lt-b p" onClick={() => setFilling(true)}>{phase === "answering" ? "Answer questions" : phase === "signing" ? "Review and sign" : rejected ? "Fill in again and sign" : "Fill and sign"}</button>}
+      </div>}
+      {filling && <FillAndSign app={loan.app} loan={loan.loan_id} requestId={req.request_id} lender={loan.lender}
+                               onClose={() => setFilling(false)} onSent={note => onDone(note)} />}
+      {!form && !picking && <div className="lt-actions">
+        {returned && <a className="lt-b" href={blankFormUrl(loan.app, loan.loan_id, req.request_id)} download>Download form</a>}
         <button type="button" className="lt-b" disabled={busy} onClick={() => setPicking(true)}>From Vault</button>
-        <button type="button" className="lt-b p" disabled={busy} onClick={() => file.current?.click()}>{busy ? "Sending…" : "Upload new"}</button>
-        <input ref={file} type="file" hidden accept=".pdf,.png,.jpg,.jpeg" aria-label={`Upload a file for ${req.title}`}
+        <button type="button" className="lt-b p" disabled={busy} onClick={() => file.current?.click()}>{busy ? "Sending…" : "Upload and send"}</button>
+        <input ref={file} type="file" hidden accept={returned ? ".pdf" : ".pdf,.png,.jpg,.jpeg"} aria-label={`Upload a file for ${req.title}`}
                onChange={e => { void upload(e.target.files?.[0]); e.target.value = ""; }} />
       </div>}
-      {picking && <FromVault docs={docs} title={req.title} lender={loan.lender} busy={busy} onSend={id => void send(id)} onCancel={() => setPicking(false)} />}
+      {picking && <FromVault docs={docs} title={req.title} tag={req.document_tag} lender={loan.lender} busy={busy} onSend={id => void send(id)} onCancel={() => setPicking(false)} />}
       {error && <p className="lt-error" role="alert">{error}</p>}
     </li>
   );
@@ -208,7 +235,7 @@ function usePanel(open: boolean, onClose: () => void) {
 }
 
 /** The side panel: a ring for how much is sent, then To send / Sent / Messages. */
-function TeamPanel({ loan, docs, note, error, onRetry, onDone, onClose }: { loan: TeamLoan; docs: DocumentSummary[]; note: string; error: string; onRetry: () => void; onDone: (note: string) => void; onClose: () => void }) {
+function TeamPanel({ loan, docs, submitted, note, error, onRetry, onDone, onClose }: { loan: TeamLoan; docs: DocumentSummary[]; submitted: boolean; note: string; error: string; onRetry: () => void; onDone: (note: string) => void; onClose: () => void }) {
   const close = usePanel(true, onClose);
   const unavailable = lenderUnavailable(loan);
   const closed = unavailable || CLOSED.includes(loan.stage);
@@ -249,11 +276,11 @@ function TeamPanel({ loan, docs, note, error, onRetry, onDone, onClose }: { loan
               {t.label}{t.count ? <em>{t.count}</em> : null}</button>)}
           </div>
           {loan.requests && !closed && tab === "send" && (open.length ? <ul className="lt-list">
-              {open.map(r => <RequestRow key={r.request_id} loan={loan} req={r} docs={docs} open={r.request_id === shownCurrent}
+              {open.map(r => <RequestRow key={r.request_id} loan={loan} req={r} submitted={submitted} docs={docs.filter(doc => !loan.requests?.some(item => item.source_id === doc.file_id))} open={r.request_id === shownCurrent}
                 place={places[Math.min(open.filter(o => o.request_id !== shownCurrent).indexOf(r), 1)] ?? "Later"} onOpen={() => setCurrent(r.request_id)} onDone={onDone} />)}
             </ul> : <p className="lt-empty">Nothing to send right now. When your loan team asks for a document, it shows up here.</p>)}
           {loan.requests && tab === "sent" && (sent.length ? <ul className="lt-done">
-              {sent.map(r => <li key={r.request_id}><span>{r.title}</span>{r.status === "accepted" ? <em className="lt-chip ok">Accepted</em> : <em className="lt-chip info">Waiting for review</em>}</li>)}
+              {sent.map(r => <li key={r.request_id}><span>{r.title}{r.completion === "sign" && <a className="lt-signed" href={signedFormUrl(loan.app, loan.loan_id, r.request_id)}>Signed copy</a>}</span>{r.status === "accepted" ? <em className="lt-chip ok">Accepted</em> : <em className="lt-chip info">Waiting for review</em>}</li>)}
             </ul> : <p className="lt-empty">Nothing sent yet. What you send shows up here with its review status.</p>)}
           {tab === "talk" && <div className="lt-talk"><LoanMessages app={loan.app} loan={loan.loan_id} /></div>}
           {!unavailable && !["Withdrawn", "Expired"].includes(loan.stage) && tab !== "talk" && <button type="button" className="lt-comp" onClick={() => setTab("talk")}>
@@ -318,6 +345,33 @@ function TeamChip({ loan, onOpen }: { loan: TeamLoan; onOpen: () => void }) {
 }
 
 /** Chips for every lender loan this borrower is part of. Renders nothing for someone with no lender loan. */
+export function ChecklistSharing({ application, documents, onChanged, children, submitted = false }: {
+  application: Pick<ApplicationListItem, "application_id">; documents: DocumentSummary[]; onChanged: () => void;
+  submitted?: boolean;
+  children: (render: (tag: string | null) => React.ReactNode) => React.ReactNode;
+}) {
+  const { loans, error, load } = useTeamLoans([application], true);
+  const [open, setOpen] = useState("");
+  const [notice, setNotice] = useState<{ request: string; text: string }>();
+  if (error) return <>{children(tag => tag === null ? <p role="alert">Couldn’t load lender requests. <button type="button" onClick={() => void load()}>Retry</button></p> : null)}</>;
+  return <>{children(tag => loans.map(loan => {
+    const rows = loan.requests?.filter(r => (r.document_tag ?? null) === tag) ?? [];
+    const used = new Set(loan.requests?.map(r => r.source_id));
+    if (!rows.length) return null;
+    return <div key={loan.loan_id}>
+      {tag === null && <h3>Additional requests from {loan.lender}</h3>}
+      <ul className="lt-list">{rows.map(r => isOpen(r) && !lenderUnavailable(loan) && !CLOSED.includes(loan.stage)
+        ? <RequestRow key={r.request_id} loan={loan} req={r} submitted={submitted} docs={documents.filter(doc => !used.has(doc.file_id))}
+            open={open === r.request_id} place="Send to loan team" onOpen={() => setOpen(r.request_id)}
+            onDone={text => { setNotice({ request: r.request_id, text }); setOpen(""); void load(); onChanged(); }} />
+        : <li key={r.request_id}>{r.title} · {r.status === "received" ? "Sent for review" : r.status === "accepted" ? "Accepted" : r.status === "rejected" ? "Replacement needed" : "Awaiting document"}
+            {r.completion === "sign" && (r.status === "received" || r.status === "accepted") &&
+              <a className="lt-signed" href={signedFormUrl(loan.app, loan.loan_id, r.request_id)}>Download signed copy</a>}</li>)}</ul>
+      {notice && rows.some(row => row.request_id === notice.request) && <p role="status">{notice.text}</p>}
+    </div>;
+  }))}</>;
+}
+
 export function LoanTeam({ applications, documents, onChanged }: {
   applications: ApplicationListItem[]; documents: DocumentSummary[]; onChanged: () => void;
 }) {
@@ -336,7 +390,7 @@ export function LoanTeam({ applications, documents, onChanged }: {
         <TeamChip loan={loan} onOpen={() => setOpenId(loan.loan_id)} />
         <WithdrawalAction loan={loan} onRefresh={() => { void load(); onChanged(); }} />
       </div>)}
-      {current && <TeamPanel key={current.loan_id} loan={current} docs={documents} note={note} error={error} onRetry={() => void load()} onDone={done} onClose={shut} />}
+      {current && <TeamPanel key={current.loan_id} loan={current} docs={documents} submitted={applications.some(app => app.application_id === current.app && app.status === "submitted")} note={note} error={error} onRetry={() => void load()} onDone={done} onClose={shut} />}
     </div>
   );
 }

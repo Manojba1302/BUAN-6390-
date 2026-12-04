@@ -25,6 +25,42 @@ class ApplicationChatTests(unittest.TestCase):
         with patch.object(chat.ollama,"embed",side_effect=AssertionError("No model needed")):
             return chat.ask(chat.Ask(question=q,application_id=application_id or self.app_row.application_id),self.db,self.customer)
 
+    def test_team_requests_use_live_status_and_offer_documents_link(self):
+        app_id = self.app_row.application_id
+        loan_id = uuid4()
+        lender = {"loan_id": loan_id, "lender": "Test Lending", "stage": "Documents pending"}
+        rows = [{"title": "November bank statement", "status": "requested"},
+                {"title": "2025 W-2", "status": "received"},
+                {"title": "Pay stub", "status": "accepted"},
+                {"title": "October statement", "status": "rejected", "reason": "Page 2 is missing"}]
+        with patch.object(service.lender_link, "linked_lenders", return_value=[lender]), \
+             patch.object(service.lender_link, "lender_request", return_value=rows) as requests:
+            result = self.ask("What has my processor asked me to send?")
+            for line in ("Needed: November bank statement", "Sent for review: 2025 W-2", "Accepted: Pay stub",
+                         "Replacement needed: October statement", "Page 2 is missing"):
+                self.assertIn(line, result["answer"])
+            self.assertNotIn("application checklist still needs", result["answer"])
+            self.assertEqual(result["actions"][0]["application_id"], str(app_id))
+            requests.assert_called_with("GET", f"/internal/requests/{self.customer.customer_id}/{app_id}/{loan_id}", timeout=3)
+            rows[0]["status"] = "received"
+            changed = self.ask("What's still missing?")["answer"]
+            self.assertIn("application checklist", changed)
+            self.assertIn("Sent for review: November bank statement", changed)
+            self.assertNotIn("Needed: November bank statement", changed)
+
+    def test_request_service_outage_is_not_an_empty_checklist(self):
+        with patch.object(service.lender_link, "linked_lenders", side_effect=HTTPException(503)):
+            answer = self.ask("What document requests do I have?")["answer"]
+        self.assertIn("couldn't load", answer)
+        self.assertNotIn("no document requests", answer)
+
+    def test_vault_request_links_are_scoped_to_owned_applications(self):
+        with patch.object(service.lender_link, "linked_lenders", return_value=[]) as links:
+            answer = service.answer(self.db, self.customer, None, "What did the lender ask for?")
+        links.assert_called_once_with(self.customer.customer_id, self.app_row.application_id, timeout=3)
+        self.assertIn("No lender is connected", answer["answer"])
+        self.assertNotIn("actions", answer)
+
     def test_progress_matches_tracker(self):
         state=applications.progress(self.app_row.application_id,self.db,self.customer)
         result=self.ask("Where is my loan right now and what's the next step?")

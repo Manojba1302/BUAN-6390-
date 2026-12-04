@@ -9,11 +9,14 @@ SCHEMA = """CREATE TABLE IF NOT EXISTS submission_notice (
 );"""
 
 
-def enqueue(db, app, loans):
+APPLICABILITY_SCHEMA = "ALTER TABLE submission_notice ADD COLUMN IF NOT EXISTS required_tags text[]"
+
+
+def enqueue(db, app, loans, required_tags):
     for loan in loans:
-        db.execute(text("""INSERT INTO submission_notice(loan_id,application_id,customer_id,submitted_at)
-            VALUES(:loan,:app,:customer,:at)"""), dict(loan=loan["loan_id"], app=app.application_id,
-            customer=app.customer_id, at=app.submitted_at))
+        db.execute(text("""INSERT INTO submission_notice(loan_id,application_id,customer_id,submitted_at,required_tags)
+            VALUES(:loan,:app,:customer,:at,:tags)"""), dict(loan=loan["loan_id"], app=app.application_id,
+            customer=app.customer_id, at=app.submitted_at,tags=required_tags))
 
 
 def deliver(engine):
@@ -25,7 +28,7 @@ def deliver(engine):
             return False
         try:
             lender_request("POST", f"/internal/submitted/{row['customer_id']}/{row['application_id']}/{row['loan_id']}",
-                           json={"submitted_at":row["submitted_at"].isoformat()})
+                           json={"submitted_at":row["submitted_at"].isoformat(), "required_tags":row["required_tags"]})
         except Exception:
             conn.execute(text("UPDATE submission_notice SET retry_at=now()+interval '1 minute' WHERE loan_id=:id"), {"id":row["loan_id"]})
         else:

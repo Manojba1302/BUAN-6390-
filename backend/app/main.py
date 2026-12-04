@@ -7,7 +7,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.v1 import applications, auth, google_auth, chat, conversations, template_documents, documents, fields, health
-from app.api.v1 import lender_link
+from app.api.v1 import lender_link, lender_forms
 from app.core import errors
 from app.core.config import settings
 from app.services import storage
@@ -29,7 +29,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-for router in (lender_link.router, auth.router, google_auth.router, health.router, fields.router, applications.router,
+for router in (lender_link.router, lender_forms.router, auth.router, google_auth.router, health.router, fields.router, applications.router,
                documents.router, chat.router, conversations.router, template_documents.router):
     app.include_router(router, prefix=settings.api_prefix)
 
@@ -83,10 +83,11 @@ def migrate_database() -> None:
 def install_jobs(engine):
     from app.services import prefill_jobs
     prefill_jobs.install(engine)
-    from app.services.submission_notice import SCHEMA
+    from app.services.submission_notice import APPLICABILITY_SCHEMA, SCHEMA
     from sqlalchemy import text
     with engine.begin() as conn:
         conn.execute(text(SCHEMA))
+        conn.execute(text(APPLICABILITY_SCHEMA))
 
 
 def _fix_checklist_spelling(engine) -> None:

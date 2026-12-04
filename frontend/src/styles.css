@@ -766,5 +766,8 @@ select.ctl{appearance:none;background-image:url("data:image/svg+xml;utf8,<svg xm
 .loan-messages .msg.mine { justify-self: end; background: #e3efe7; }
 .loan-messages .msg small { color: #6b6459; font-size: 12px; }
 .loan-messages .msg p { margin: 2px 0 0; white-space: pre-wrap; }
+/* A note from HomeDeed itself, such as a new processor on the loan: centred and quiet, not a person talking. */
+.loan-messages .msg.note { justify-self: center; max-width: 92%; text-align: center; background: transparent; border: 1px dashed #d8d2c7; color: #5d574e; }
+.loan-messages .msg.note p { font-size: 13px; margin: 0 0 2px; }
 .loan-messages .composer { display: flex; gap: 8px; align-items: flex-end; }
 .loan-messages .composer textarea { flex: 1; resize: vertical; }

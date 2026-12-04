@@ -7,7 +7,7 @@ import type {
 export interface ChatReply {
   answer: string; document_links?: {file_id: string; original_name: string}[];
   /** Something the borrower can do next, shown as a button under the answer. */
-  actions?: {kind: "upload"; label: string}[];
+  actions?: ({kind: "upload"; label: string} | {kind: "documents"; label: string; application_id: string})[];
   citations: {file_id: string; page: number}[];
   evidence: {file_id: string; original_name: string; page: number}[];
 }
@@ -104,11 +104,39 @@ export const auth = {
   submit: (route: string, body: Record<string,string>) => request<CustomerProfile & {message?:string}>(`/auth/${route}`, {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}),
   logout: () => request("/auth/logout", {method:"POST"}),
 };
+/** A form the loan team asked the borrower to fill and sign (built from the lender's setup of a state form). */
+export interface FormQuestion { id: string; kind: "text" | "date" | "number" | "choice"; question: string; hint: string; required: boolean;
+  options?: { label: string; box: string }[]; when?: string | null }
+export interface LenderForm {
+  request_id: string; title: string; lender: string; description: string; questions: FormQuestion[]; pages: number;
+  lender_values: { label: string; value: string }[]; application_values: { key: string; label: string; value: string }[];
+  initials: boolean; co_signer: boolean; consent: string; your_name: string; status: string; reason: string | null;
+  flow?: "sign_now" | "review"; phase?: "answering" | "completing" | "signing" | null; answers?: Record<string, string>;
+  returned_reason?: string | null; flagged_reason?: string | null;
+}
+
+/** A page of the form with the answers so far, as a picture (nothing is saved). */
+export async function formPreview(app: string, loan: string, rid: string, page: number, answers: Record<string, string>, signal?: AbortSignal): Promise<string> {
+  const response = await fetch(`${BASE}/applications/${app}/lenders/${loan}/forms/${rid}/preview/${page}`,
+    { ...json({ answers }), method: "POST", credentials: "include", signal });
+  if (!response.ok) throw new ApiError(messageFor(response.status, await response.json().catch(() => null)), response.status);
+  return URL.createObjectURL(await response.blob());
+}
+
+export const signedFormUrl = (app: string, loan: string, rid: string) => `${BASE}/applications/${app}/lenders/${loan}/forms/${rid}/signed`;
+export const blankFormUrl = (app: string, loan: string, rid: string) => `${BASE}/applications/${app}/lenders/${loan}/forms/${rid}/blank`;
+/** Same blank form; kept under the name another change used. */
+export const originalFormUrl = blankFormUrl;
+
 export const api = {
   lenders: (app:string) => request<{loan_id:string;lender:string;stage:string;lender_status?:LenderStatus;withdrawal_status?:WithdrawalStatus|null}[]>("/applications/"+app+"/lenders"),
   requestWithdrawal: (app:string,loan:string,request_id:string) => request<{status:WithdrawalStatus;emailed?:boolean}>(
     `/applications/${app}/lenders/${loan}/withdrawal-requests`, {...json({request_id}), method:"POST"}),
-  documentRequests:(app:string,loan:string)=>request<{request_id:string;title:string;status:string;reason:string|null;revision:number|null}[]>(`/applications/${app}/lenders/${loan}/requests`),
+  documentRequests:(app:string,loan:string)=>request<{request_id:string;title:string;document_tag?:string|null;source_id?:string|null;status:string;reason:string|null;revision:number|null;kind?:"upload"|"form"|"pdf";completion?:"sign"|"return"|null;note?:string|null;updated?:boolean;flow?:"sign_now"|"review";phase?:"answering"|"completing"|"signing"|null;returned_reason?:string|null;flagged_reason?:string|null}[]>(`/applications/${app}/lenders/${loan}/requests`),
+  lenderForm:(app:string,loan:string,rid:string)=>request<LenderForm>(`/applications/${app}/lenders/${loan}/forms/${rid}`),
+  answerLenderForm:(app:string,loan:string,rid:string,answers:Record<string,string>)=>request<{status:string}>(`/applications/${app}/lenders/${loan}/forms/${rid}/answers`,{...json({answers}),method:"POST"}),
+  flagLenderForm:(app:string,loan:string,rid:string,reason:string)=>request<{status:string}>(`/applications/${app}/lenders/${loan}/forms/${rid}/flag`,{...json({reason}),method:"POST"}),
+  signLenderForm:(app:string,loan:string,rid:string,body:{answers:Record<string,string>;signer:string;consent:boolean})=>request<{status:string}>(`/applications/${app}/lenders/${loan}/forms/${rid}/sign`,{...json(body),method:"POST"}),
   loanMessages:(app:string,loan:string)=>request<LoanThread>(`/applications/${app}/lenders/${loan}/messages`),
   sendLoanMessage:(app:string,loan:string,body:string)=>request<{id:number;emailed:boolean}>(`/applications/${app}/lenders/${loan}/messages`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({body})}),
   sendDocument: (app:string,loan:string,file:string,rid?:string) => request<{status:string}>(`/applications/${app}/lenders/${loan}/documents/${file}${rid?"?request_id="+encodeURIComponent(rid):""}`,{method:"POST"}),
@@ -214,5 +242,5 @@ export type WithdrawalStatus = "pending" | "accepted" | "declined" | "resolved" 
 export interface LoanThread {
   lender_status?: LenderStatus;
   team:{lender:string;loan_officer:string;loan_officer_nmls:string|null;processor:string|null;stage:string};
-  messages:{id:number;sender_kind:"borrower"|"staff";sender_name:string;sender_role:string;body:string;created_at:string}[];
+  messages:{id:number;sender_kind:"borrower"|"staff"|"system";sender_name:string;sender_role:string;body:string;created_at:string}[];
 }

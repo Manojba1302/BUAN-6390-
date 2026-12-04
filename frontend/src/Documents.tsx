@@ -22,6 +22,7 @@ interface Props {
   onOpenDoc: (fileId: string) => void;
   /** Replaces the plain step heading, e.g. with the dark step header. */
   header?: ReactNode;
+  sharing?: (tag: string | null) => ReactNode;
 }
 
 /** have counts documents that were read (fields pulled out); uploads still being read or not readable do not count yet. */
@@ -166,7 +167,7 @@ export function DocumentsStep(props: Props) {
             const fill = s.uploaded ? "has" : s.need ? "needed" : "optional";
             const extra = [s.reading ? `${s.reading} being read` : "", s.unread ? `${s.unread} could not be read` : ""].filter(Boolean).join(" · ");
             return (
-              <button key={c.document_tag} className={`doctile ${cls} ${fill} doctype-${c.document_tag}`}
+              <div key={c.document_tag}><button className={`doctile ${cls} ${fill} doctype-${c.document_tag}`}
                       onClick={() => { setActiveCat(c.document_tag); discard(); }}>
                 <span className="tile-art" aria-hidden="true">{s.uploaded ? <TileArt tag={c.document_tag} /> : <Icon name="plus" />}</span>
                 <span className="ti"><Icon name={CATEGORY_ICON[c.document_tag] ?? "doc"} /></span>
@@ -181,9 +182,11 @@ export function DocumentsStep(props: Props) {
                   : <span className="chip n">{s.need ? "Required" : "Optional"}</span>}
                 <span className="go"><Icon name="chevron" /></span>
               </button>
+              {c.required_count > 0 && props.sharing?.(c.document_tag)}</div>
             );
           })}
         </div>
+        {props.sharing?.(null)}
       </section>
 
       {activeCat && (

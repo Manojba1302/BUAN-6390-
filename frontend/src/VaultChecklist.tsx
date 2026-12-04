@@ -85,7 +85,7 @@ function AppPill({ app, rows, onContinue }: { app: ApplicationListItem; rows?: C
   const loanStatus = useApplicationLoanStatus(app.application_id);
   const withdrawn = loanStatus === "withdrawn";
   const archived = withdrawn || loanStatus === "expired";
-  const label = withdrawn ? "Withdrawn" : loanStatus === "expired" ? "Expired" : loanStatus === "withdrawal-pending" ? "Withdrawal requested" : draft ? `${ready} of ${total}` : "Sent";
+  const label = withdrawn ? "Withdrawn" : loanStatus === "expired" ? "Expired" : loanStatus === "withdrawal-pending" ? "Withdrawal requested" : draft ? `${ready} of ${total} documents` : "Sent";
   return (
     <li className="vs-pill-wrap">
       <button type="button" className="vs-pill" onClick={() => onContinue(app)} title={reference(app.application_id)} disabled={archived && draft}

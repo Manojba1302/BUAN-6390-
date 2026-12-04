@@ -48,7 +48,9 @@ export function LoanMessages({app,loan}:{app:string;loan:string}) {
     <h3>Messages with your loan team</h3>
     <p className="hint">Loan officer <strong>{t.loan_officer}</strong>{t.loan_officer_nmls?` (NMLS ${t.loan_officer_nmls})`:""}{t.processor?<> · Processor <strong>{t.processor}</strong></>:null}.
       Questions about rates or loan terms go to your loan officer.</p>
-    <ol className="thread">{thread.messages.length?thread.messages.map(m=><li key={m.id} className={m.sender_kind==="borrower"?"msg mine":"msg"}>
+    <ol className="thread">{thread.messages.length?thread.messages.map(m=>m.sender_kind==="system"
+      ?<li key={m.id} className="msg note"><p>{m.body}</p><small>{new Date(m.created_at).toLocaleString()}</small></li>
+      :<li key={m.id} className={m.sender_kind==="borrower"?"msg mine":"msg"}>
       <small>{m.sender_name} · {m.sender_role} · {new Date(m.created_at).toLocaleString()}</small><p>{m.body}</p></li>)
       :<li className="hint">No messages yet. Your loan team sees what you write here.</li>}</ol>
     {unavailable && <p className="hint">Your lender is {thread.lender_status === "closed" ? "closed" : "temporarily unavailable"}. Past messages are still available.</p>}

@@ -396,7 +396,7 @@ def submit(application_id: UUID, db: Session = Depends(get_db),
     _freeze_submission(db, app, customer, state)
     app.submitted_at = datetime.now(timezone.utc)
     from app.services import submission_notice
-    submission_notice.enqueue(db, app, loans or [])
+    submission_notice.enqueue(db, app, loans or [], [r.document_tag for r in _requirements(db, app)])
     audit.record(db, action="application.submitted", customer_id=customer.customer_id, application_id=application_id)
     db.commit()
     return {"application_id": str(application_id), "status": app.status, "reference": f"HF-{application_id.hex[:8].upper()}"}

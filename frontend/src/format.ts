@@ -46,6 +46,10 @@ export function validate(spec: FieldSpec, raw: string | null | undefined): strin
   if (spec.widget === "phone" && value.replace(/\D/g, "").length !== 10) {
     return "A phone number has 10 digits";
   }
+  if (spec.widget === "number") {
+    if (!/^\d+$/.test(value.replace(/,/g, ""))) return "Enter a whole number";
+    if (/percent/i.test(spec.label) && Number(value) > 100) return "Enter a number from 0 to 100";
+  }
   if (spec.widget === "currency") {
     const amount = Number(value.replace(/[$,]/g, ""));
     if (!Number.isFinite(amount) || amount < 0 || (!spec.allow_zero && amount === 0)) return spec.allow_zero ? "Enter zero or a positive amount" : "Enter an amount greater than zero";

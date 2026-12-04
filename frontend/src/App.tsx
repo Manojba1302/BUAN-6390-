@@ -12,7 +12,7 @@ import { validate } from "./format";
 import { Icon } from "./icons";
 import { FormStep, type Provenance } from "./Steps";
 import { FootNav, Rail, StepHero, useToast } from "./ui";
-import { LoanTeam, useApplicationLoanStatus } from "./LoanTeam";
+import { ChecklistSharing, LoanTeam, useApplicationLoanStatus } from "./LoanTeam";
 import { LenderInvitation } from "./LenderInvitation";
 import { VaultHome } from "./VaultHome";
 import type {
@@ -149,8 +149,9 @@ export function App() {
   }, []);
 
   /** Open an application from the vault. Nothing from the previous one carries over. */
-  async function openApplication(id: string) {
+  async function openApplication(id: string, targetStep?: number) {
     if (id === appId) {
+      if (targetStep !== undefined) await goTo(targetStep);
       setVaultOpen(false);
       window.scrollTo({ top: 0 });
       return;
@@ -160,7 +161,7 @@ export function App() {
     setChatOpen(false); setChatStarted(false); setChatUnread(false); setSubmitted(null);
     try {
       const state = await load(id);
-      setAppId(id); setStep(Math.min(Math.max(0, state.current_step), (dictionary?.steps.length ?? 1) - 1)); setVaultOpen(false);
+      setAppId(id); setStep(Math.min(Math.max(0, targetStep ?? state.current_step), (dictionary?.steps.length ?? 1) - 1)); setVaultOpen(false);
       window.scrollTo({ top: 0 });
     } catch (err) {
       toast(err instanceof ApiError ? err.message : "We could not open this application.");
@@ -234,11 +235,42 @@ export function App() {
     if (!state || state.complete || !state.missing.length) return null;
     return state.missing.length > 3
       ? `${state.missing.length} answers still needed`
-      : `Still needed: ${state.missing.join(", ")}`;
-  }, [progress, step]);
+      // missing holds field keys ("ssn", "propertyUse") as well as plain phrases; show the field's label, never its key.
+      : `Still needed: ${state.missing.map(m => dictionary?.fields[m]?.label ?? m).join(", ")}`;
+  }, [progress, step, dictionary]);
+
+  // Check what the borrower typed before it is saved and the step moves on: the server only checks what is missing,
+  // so a word in a money or number field would otherwise be saved and sent to the lender.
+  function firstInvalid(stepIds: Set<string>): Record<string, string> {
+    const found: Record<string, string> = {};
+    for (const [name, spec] of Object.entries(dictionary?.fields ?? {})) {
+      if (!spec.step || !stepIds.has(spec.step) || !values[name]) continue;
+      if (spec.visible_if && values[spec.visible_if.field] !== spec.visible_if.equals) continue;
+      const msg = validate({ ...spec, required: false }, values[name]);
+      if (msg) found[name] = msg;
+    }
+    return found;
+  }
+
+  function showInvalid(found: Record<string, string>) {
+    setErrors(e => ({ ...e, ...found }));
+    const first = Object.keys(found)[0];
+    const el = document.getElementById(`f_${first}`);
+    el?.scrollIntoView({ behavior: "smooth", block: "center" });
+    setTimeout(() => el?.focus(), 300);
+  }
 
   async function next() {
     if (!dictionary || !appId) return;
+    const typed = firstInvalid(new Set([stepSpec?.id ?? ""]));
+    if (Object.keys(typed).length) { showInvalid(typed); return; }
+    if (step === dictionary.steps.length - 1) {
+      const anywhere = firstInvalid(new Set(dictionary.steps.map(s => s.id)));
+      if (Object.keys(anywhere).length) {
+        toast(`Before you submit, fix: ${Object.keys(anywhere).map(n => dictionary.fields[n]?.label ?? n).join(", ")}.`);
+        return;
+      }
+    }
     const saved = await save();
     if (!saved) return;
 
@@ -258,7 +290,7 @@ export function App() {
         el?.scrollIntoView({ behavior: "smooth", block: "center" });
         setTimeout(() => el?.focus(), 300);
       } else {
-        toast(state.missing.join(", "));
+        toast(state.missing.map(m => dictionary.fields[m]?.label ?? m).join(", "));
       }
       return;
     }
@@ -404,12 +436,15 @@ export function App() {
                       onChanged={() => { void load(appId).catch(() => {}); void refreshVault().catch(() => {}); }} />
           </section>
           {stepSpec.id === "documents" ? (
-            <>{progress?.status === "submitted" ? <section className="card"><h2>Submitted documents</h2>
+            <ChecklistSharing application={{application_id: appId}} submitted={progress?.status === "submitted"} documents={vaultDocuments}
+              onChanged={() => { void load(appId).catch(() => {}); void refreshVault().catch(() => {}); }}>
+              {sharing => progress?.status === "submitted" ? <section className="card"><h2>Submitted documents</h2>
               {documents.map(doc => <p key={doc.file_id}><a href={doc.submitted_copy ? api.submittedContentUrl(appId, doc.file_id) : api.contentUrl(doc.file_id)}>{doc.original_name}</a></p>)}
               {!documents.length && <p>No documents attached.</p>}
-            </section> : <DocumentsStep applicationId={appId} checklist={checklist.map(c => ["Self-employed", "Retired", "Not currently employed", "Other"].includes(values.employmentStatus) && ["w2", "paystub"].includes(c.document_tag) ? { ...c, required_count: 0, guidance: "Optional for your current employment situation. You can still upload this document if it applies to you." } : c)} documents={documents} vaultDocuments={vaultDocuments}
+            {checklist.map(item => <div key={item.document_tag}>{sharing(item.document_tag)}</div>)}
+              {sharing(null)}</section> : <DocumentsStep sharing={sharing} applicationId={appId} checklist={checklist.map(c => ["Self-employed", "Retired", "Not currently employed", "Other"].includes(values.employmentStatus) && ["w2", "paystub"].includes(c.document_tag) ? { ...c, required_count: 0, guidance: "Optional for your current employment situation. You can still upload this document if it applies to you." } : c)} documents={documents} vaultDocuments={vaultDocuments}
                            header={<StepHero dictionary={dictionary} step={step} title="Your documents" lede={DOCUMENTS_LEDE} />}
-                           onUploaded={() => void load(appId)} onOpenDoc={setOpenDoc} />}</>
+                           onUploaded={() => void load(appId)} onOpenDoc={setOpenDoc} />}</ChecklistSharing>
           ) : (
             <FormStep dictionary={dictionary} step={stepSpec} values={values} errors={errors}
                       provenance={provenance} declarations={declarations} rows={rows}
@@ -443,6 +478,10 @@ export function App() {
       {templateOpen && appId && <TemplateDocuments applicationId={appId} onClose={()=>setTemplateOpen(false)}/>}
       {chatStarted && <DocumentChat key={chatAppId ?? "vault"} applicationId={chatAppId} owner={user.customer_id} minimized={!chatOpen || !!openDoc}
         onUnread={() => setChatUnread(true)} onClose={() => setChatOpen(false)} onOpenSource={setOpenDoc}
+        onOpenDocuments={id => {
+          const step = dictionary.steps.findIndex(section => section.id === "documents");
+          if (step >= 0) void openApplication(id, step);
+        }}
         onUpload={() => { const documentsStep = dictionary.steps.findIndex(s => s.id === "documents");
           if (inApplication && documentsStep >= 0) void goTo(documentsStep); else window.dispatchEvent(new Event("homeflow:upload")); }}
         scope={inApplication ? undefined : <ChatScope applications={applications} value={chatAppId ?? ""} onChange={setVaultChatApp} />} />}
